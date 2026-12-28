@@ -458,6 +458,37 @@ func TestConnectAndSearch(t *testing.T) {
 		t.Fatalf("connections: %d %v", status, list)
 	}
 
+	// The server names its logo, on its own origin, and serves it.
+	r = e.mcp(tok["access_token"].(string), "initialize", map[string]any{
+		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+		"clientInfo": map[string]any{"name": "test", "version": "1"},
+	})
+	info, _ := r.body["result"].(map[string]any)["serverInfo"].(map[string]any)
+	icons, _ := info["icons"].([]any)
+	if r.status != http.StatusOK || len(icons) == 0 {
+		t.Fatalf("initialize without icons: %d %v", r.status, r.body)
+	}
+	for _, i := range icons {
+		src := i.(map[string]any)["src"].(string)
+		if !strings.HasPrefix(src, e.public.URL+"/") {
+			t.Fatalf("icon %s is not on the server's origin", src)
+		}
+		resp, err := http.Get(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || http.DetectContentType(body) != "image/png" {
+			t.Fatalf("icon %s: %d %s", src, resp.StatusCode, http.DetectContentType(body))
+		}
+	}
+	if resp, err := http.Get(e.public.URL + "/favicon.ico"); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("favicon: %v %v", err, resp)
+	} else {
+		resp.Body.Close()
+	}
+
 	// search_drugs runs as the connection's admin.
 	r = e.mcp(tok["access_token"].(string), "tools/list", map[string]any{})
 	if r.status != http.StatusOK || !strings.Contains(fmt.Sprint(r.body), "search_drugs") {

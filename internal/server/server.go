@@ -61,6 +61,9 @@ func New(cfg config.Config, st *store.Store, rc roles.Checker, transport http.Ro
 	public.Handle("/authorize/", as.Handler())
 	public.Handle("/token", as.Handler())
 	public.Handle("GET /health", health)
+	for _, name := range []string{"favicon.ico", "icon-192x192.png", "icon-512x512.png"} {
+		public.Handle("GET /"+name, iconHandler(name))
+	}
 	public.HandleFunc("/", http.NotFound)
 
 	internal := http.NewServeMux()
