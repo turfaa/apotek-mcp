@@ -248,13 +248,42 @@ type PostJournalInput struct {
 	DebtComponentIndexes []int `json:"debtComponentIndexes,omitempty" jsonschema:"Which debt lines to post too: the componentIndex of each, from get_salary_snapshots view detail. Default none."`
 }
 
+// checkDebtLines refuses to post utang belanja lines, and indexes that are no
+// debt line.
+func checkDebtLines(j snapshotJournal, indexes []int) error {
+	for _, index := range indexes {
+		i := slices.IndexFunc(j.Lines, func(l journalLine) bool {
+			return l.Kind == "debt" && l.ComponentIndex != nil && *l.ComponentIndex == index
+		})
+		if i < 0 {
+			return mcpserver.UserError{Message: fmt.Sprintf("debtComponentIndexes: %d is not a debt line of this snapshot.", index)}
+		}
+		if why := j.Lines[i].SettledElsewhere; why != "" {
+			return mcpserver.UserError{Message: fmt.Sprintf("debtComponentIndexes: %d can't be posted. %s", index, why)}
+		}
+	}
+	if j.Status == "none" {
+		return nil
+	}
+	// Once something is posted, apotek-hris sends every failed entry again,
+	// whichever lines are asked for.
+	for _, l := range j.Lines {
+		if l.SettledElsewhere != "" && l.Entry != nil && l.Entry.Status != "posted" {
+			return mcpserver.UserError{Message: "Posting would send this snapshot's failed utang belanja entry again. " + l.SettledElsewhere +
+				" Check it on the snapshot's page in the dashboard."}
+		}
+	}
+	return nil
+}
+
 // PostSalaryJournal is post_salary_journal: needs approval.
 func PostSalaryJournal(t *approval.Tools, w *hris.Writer) mcpserver.Tool {
 	return approval.Add(t, approval.Action[PostJournalInput]{
 		Name:  "post_salary_journal",
 		Title: "Posting jurnal gaji",
 		Description: "Post a salary snapshot to the Vmedis financial journal (Jurnal Keuangan), as the dashboard's snapshot page does. " +
-			"Posting twice is prevented by apotek-hris.",
+			"Posting twice is prevented by apotek-hris. Debt lines are posted only when asked for. Utang belanja lines are refused: they are " +
+			"repaid as sales credit payments, and a journal entry would record them twice.",
 		Payroll: true,
 		Check: func(ctx context.Context, caller mcpserver.Caller, in PostJournalInput) (approval.Check, error) {
 			if in.SnapshotID <= 0 {
@@ -265,8 +294,11 @@ func PostSalaryJournal(t *approval.Tools, w *hris.Writer) mcpserver.Tool {
 			if _, err := w.Get(ctx, caller, "/v1/salary/snapshots/"+id, nil, &s); err != nil {
 				return approval.Check{}, err
 			}
-			var j snapshotJournal
-			if _, err := w.Get(ctx, caller, "/v1/salary/snapshots/"+id+"/journal", nil, &j); err != nil {
+			j, err := snapshotJournalOf(ctx, w, caller, id)
+			if err != nil {
+				return approval.Check{}, err
+			}
+			if err := checkDebtLines(j, in.DebtComponentIndexes); err != nil {
 				return approval.Check{}, err
 			}
 			if !j.CanPost {

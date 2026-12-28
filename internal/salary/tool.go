@@ -63,7 +63,8 @@ func GetSalarySnapshots(h *hris.Client, dashboardURL string) mcpserver.Tool {
 		Payroll: true,
 		Description: "Saved salary snapshots (slip gaji): what each employee was paid for a month, with links to the slip PDF and the " +
 			"dashboard page (both need the admin to be signed in there). view detail adds whether the snapshot is posted to the " +
-			"Vmedis journal, line by line. view transfer_preview shows a month's OCBC salary transfers and which are eligible.",
+			"Vmedis journal, line by line. Utang belanja lines are not to be posted there: they are repaid as sales credit payments, so " +
+			"one without an entry is correct (settledElsewhere says so). view transfer_preview shows a month's OCBC salary transfers and which are eligible.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in SnapshotsInput) (any, error) {
 			names, err := employeeNames(ctx, h, caller)
 			if err != nil {
@@ -112,9 +113,11 @@ func GetSalarySnapshots(h *hris.Client, dashboardURL string) mcpserver.Tool {
 					return nil, err
 				}
 				link(&d.snapshot)
-				if _, err := h.Get(ctx, caller, "/v1/salary/snapshots/"+id+"/journal", nil, &d.Journal); err != nil {
+				j, err := snapshotJournalOf(ctx, h, caller, id)
+				if err != nil {
 					return nil, err
 				}
+				d.Journal = j
 				d.Journal.Lines = orEmpty(d.Journal.Lines)
 				return d, nil
 			case "transfer_preview":

@@ -203,6 +203,66 @@ func TestReadToolDetails(t *testing.T) {
 	})
 }
 
+// Shopping debts (utang belanja) are repaid as sales credit payments, so a
+// journal entry would record them twice: they are marked, and refused.
+// Cash loans (utang kasbon) can be posted.
+func TestShoppingDebtIsNotPosted(t *testing.T) {
+	e := setupWith(t, writesOn)
+	e.fake.AllowWrites()
+	token, _ := e.connectWith("read_write", true)
+
+	line := func(kind, index, component, entry string) string {
+		return fmt.Sprintf(`{"kind":%q,"componentIndex":%s,"componentDescription":%s,"description":"Baris","creditAccount":"1-100","debitAccount":"6-100","amount":"1000","postable":true,"warning":null,"entry":%s}`, kind, index, component, entry)
+	}
+	journal := func(status string, lines ...string) {
+		e.fake.Set("hris", "GET /api/v1/salary/snapshots/{id}/journal",
+			`{"snapshotID":7,"status":"`+status+`","journalDate":"2026-11-30","snapshotCreatedAt":"2026-12-01T00:00:00Z","canPost":true,"lines":[`+strings.Join(lines, ",")+`]}`)
+	}
+	salary := line("salary", "null", "null", "null")
+	journal("none", salary,
+		line("debt", "1", `"Utang Kasbon"`, "null"),
+		line("debt", "2", `"Utang belanja"`, "null"),
+		line("debt", "3", `"Bayar  utang Belanja"`, "null"),
+		line("debt", "4", `"Bayar utang kasbon"`, "null"))
+
+	detail := e.callTool(token, "get_salary_snapshots", map[string]any{"view": "detail", "id": 7})
+	for i, l := range detail["journal"].(map[string]any)["lines"].([]any) {
+		l := l.(map[string]any)
+		shopping := i == 2 || i == 3
+		if l["postable"] != !shopping || (l["settledElsewhere"] != nil) != shopping {
+			t.Errorf("line %d: %v", i, l)
+		}
+	}
+
+	post := func(indexes ...int) (string, bool) {
+		e.forgetCalls()
+		return toolText(t, e.mcp(token, "tools/call", map[string]any{"name": "post_salary_journal", "arguments": map[string]any{"snapshotId": 7, "debtComponentIndexes": indexes}}))
+	}
+	for _, indexes := range [][]int{{2}, {3}, {1, 2}} {
+		if text, isErr := post(indexes...); !isErr || !strings.Contains(text, "sales credit payment") {
+			t.Errorf("%v: want a refusal, got %v %s", indexes, isErr, text)
+		}
+	}
+	if text, isErr := post(9); !isErr || !strings.Contains(text, "9") {
+		t.Errorf("an index that is no debt line: want a refusal, got %v %s", isErr, text)
+	}
+
+	id := e.requestApproval(token, "post_salary_journal", map[string]any{"snapshotId": 7, "debtComponentIndexes": []int{1, 4}})
+	if status, out := e.internalDo("POST", "/internal/v1/approvals/"+id+"/approve", adminEmail, nil); status != http.StatusOK || out["approval"].(map[string]any)["status"] != "succeeded" {
+		t.Fatalf("approve utang kasbon: %d %v", status, out)
+	}
+	sent := e.fake.Writes()
+	if len(sent) != 1 || !strings.Contains(string(sent[0].Body), `"debtComponentIndexes":[1,4]`) {
+		t.Errorf("sent %v", sent)
+	}
+
+	// apotek-hris sends failed entries again, whichever components are asked for.
+	journal("partial", salary, line("debt", "2", `"Utang belanja"`, `{"status":"failed","voucherNo":null,"error":"x","postedAt":null}`))
+	if text, isErr := post(); !isErr || !strings.Contains(text, "sales credit payment") {
+		t.Errorf("resending a failed utang belanja entry: want a refusal, got %v %s", isErr, text)
+	}
+}
+
 // citedFields says where a tool's input that names a read tool as its source
 // comes from: the call to make, and the field of its result.
 var citedFields = map[string]struct {

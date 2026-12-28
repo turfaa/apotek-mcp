@@ -3,7 +3,13 @@
 // apotek.payroll.
 package salary
 
-import "time"
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/turfaa/apotek-mcp/internal/mcpserver"
+)
 
 type SalaryInput struct {
 	Month      string `json:"month,omitempty" jsonschema:"The salary month, YYYY-MM. Default this month."`
@@ -65,14 +71,17 @@ type snapshot struct {
 type journalLine struct {
 	Kind string `json:"kind"`
 	// ComponentIndex names a debt line for post_salary_journal.
-	ComponentIndex *int    `json:"componentIndex,omitempty"`
-	Description    string  `json:"description"`
-	CreditAccount  string  `json:"creditAccount"`
-	DebitAccount   string  `json:"debitAccount"`
-	Amount         string  `json:"amount"`
-	Postable       bool    `json:"postable"`
-	Warning        *string `json:"warning,omitempty"`
-	Entry          *struct {
+	ComponentIndex       *int    `json:"componentIndex,omitempty"`
+	ComponentDescription *string `json:"componentDescription,omitempty"`
+	Description          string  `json:"description"`
+	CreditAccount        string  `json:"creditAccount"`
+	DebitAccount         string  `json:"debitAccount"`
+	Amount               string  `json:"amount"`
+	Postable             bool    `json:"postable"`
+	// SettledElsewhere says why a debt line must not be posted.
+	SettledElsewhere string  `json:"settledElsewhere,omitempty"`
+	Warning          *string `json:"warning,omitempty"`
+	Entry            *struct {
 		Status    string     `json:"status"`
 		VoucherNo *string    `json:"voucherNo,omitempty"`
 		Error     *string    `json:"error,omitempty"`
@@ -88,6 +97,35 @@ type snapshotJournal struct {
 	CanPost       bool          `json:"canPost"`
 	BlockedReason *string       `json:"blockedReason,omitempty"`
 	Lines         []journalLine `json:"lines"`
+}
+
+// shoppingDebtSettled is why utang belanja lines are not posted.
+const shoppingDebtSettled = "Utang belanja is repaid as a sales credit payment in Vmedis, which already records it. A journal entry would record it twice."
+
+// isShoppingDebt tells an utang belanja line (what an employee bought on
+// credit) from an utang kasbon one (a cash loan). apotek-hris keeps no type
+// for debt components, only the description, e.g. "Utang belanja" or "Bayar
+// utang belanja".
+func (l journalLine) isShoppingDebt() bool {
+	if l.Kind != "debt" || l.ComponentDescription == nil {
+		return false
+	}
+	return strings.Contains(strings.Join(strings.Fields(strings.ToLower(*l.ComponentDescription)), " "), "utang belanja")
+}
+
+// snapshotJournalOf reads a snapshot's journal, with utang belanja lines
+// marked as settled and not postable.
+func snapshotJournalOf(ctx context.Context, g mcpserver.Getter, caller mcpserver.Caller, snapshotID string) (snapshotJournal, error) {
+	var j snapshotJournal
+	if _, err := g.Get(ctx, caller, "/v1/salary/snapshots/"+snapshotID+"/journal", nil, &j); err != nil {
+		return snapshotJournal{}, err
+	}
+	for i := range j.Lines {
+		if j.Lines[i].isShoppingDebt() {
+			j.Lines[i].Postable, j.Lines[i].SettledElsewhere = false, shoppingDebtSettled
+		}
+	}
+	return j, nil
 }
 
 type snapshotDetail struct {
