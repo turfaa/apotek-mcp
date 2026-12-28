@@ -272,6 +272,7 @@ var citedFields = map[string]struct {
 }{
 	"cancel_purchase_order.cancelledByEmployeeId": {"get_employees", nil, "id"},
 	"cancel_purchase_order.id":                    {"find_purchase_orders", nil, "id"},
+	"delete_record.deletedByEmployeeId":           {"get_employees", nil, "id"},
 	"create_debt_payment_file.invoiceIds":         {"get_supplier_debts", nil, "vmedisId"},
 	"create_purchase_order.createdByEmployeeId":   {"get_employees", nil, "id"},
 	"create_purchase_order.items.drugCode":        {"search_drugs", nil, "vmedisCode"},

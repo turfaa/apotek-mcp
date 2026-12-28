@@ -97,7 +97,7 @@ var approvalCases = map[string][]map[string]any{
 	"post_salary_journal":         {{"snapshotId": 7}},
 	"delete_record": {
 		{"kind": "rejected_drug", "id": 41}, {"kind": "vmedis_token", "id": 91}, {"kind": "expired_vmedis_tokens"},
-		{"kind": "work_log", "id": 1, "date": "2026-12-01"}, {"kind": "ed_sale", "id": 1, "month": "2026-12"},
+		{"kind": "work_log", "id": 1, "date": "2026-12-01", "deletedByEmployeeId": 2}, {"kind": "ed_sale", "id": 1, "month": "2026-12"},
 		{"kind": "debt_payee", "id": 81}, {"kind": "employee_bank_account", "employeeId": 1}, {"kind": "salary_snapshot", "id": 7},
 		{"kind": "static_component", "employeeId": 1, "id": 1}, {"kind": "additional_component", "employeeId": 1, "month": "2026-12", "id": 2},
 		{"kind": "extra_info", "employeeId": 1, "month": "2026-12", "id": 1},
@@ -171,6 +171,10 @@ func TestWriteTools(t *testing.T) {
 	called := map[string]bool{}
 	for _, r := range e.fake.Requests() {
 		called[r.Backend+" "+r.Operation] = true
+		// HRIS records the deleter of a work log from X-Employee-ID.
+		if r.Backend == "hris" && r.Operation == "DELETE /api/v1/work-logs/{workLogID}" && r.Header.Get("X-Employee-ID") != "2" {
+			t.Errorf("work log deleted with X-Employee-ID %q, want the deletedByEmployeeId employee 2", r.Header.Get("X-Employee-ID"))
+		}
 	}
 	writes := writeTools()
 	for tool, eps := range server.ToolEndpoints() {
@@ -345,7 +349,7 @@ func TestApprovals(t *testing.T) {
 	}
 
 	// Its connection ended (Putuskan): can't be approved.
-	id = e.requestApproval(token, "delete_record", map[string]any{"kind": "work_log", "id": 1, "date": "2026-12-01"})
+	id = e.requestApproval(token, "delete_record", map[string]any{"kind": "work_log", "id": 1, "date": "2026-12-01", "deletedByEmployeeId": 2})
 	if status, _ := e.internalDo("DELETE", "/internal/v1/connections/"+connID, adminEmail, nil); status != http.StatusNoContent {
 		t.Fatalf("end connection: %d", status)
 	}
@@ -415,6 +419,9 @@ func TestWriteRefusals(t *testing.T) {
 	}
 	if text, isErr := toolText(t, e.mcp(token, "tools/call", map[string]any{"name": "delete_record", "arguments": map[string]any{"kind": "salary_snapshot", "id": 7}})); !isErr || !strings.Contains(text, "apotek.payroll") {
 		t.Errorf("salary snapshot deletion asked without payroll: %s", text)
+	}
+	if text, isErr := toolText(t, e.mcp(token, "tools/call", map[string]any{"name": "delete_record", "arguments": map[string]any{"kind": "work_log", "id": 1, "date": "2026-12-01"}})); !isErr || !strings.Contains(text, "deletedByEmployeeId") {
+		t.Errorf("work log deletion asked without who deletes it: %s", text)
 	}
 	// And a write result leaves payroll fields out.
 	text, isErr := toolText(t, e.mcp(token, "tools/call", map[string]any{"name": "update_employee", "arguments": map[string]any{"id": 1, "isActive": true}}))

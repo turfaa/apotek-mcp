@@ -70,7 +70,7 @@ func AddSalaryComponent(w *hris.Writer) mcpserver.Tool {
 					}
 					out = append(out, c)
 				} else if _, err := w.Send(ctx, caller, http.MethodPost, "/v1/salary/"+in.Month+"/additional-components/bulk", nil,
-					map[string]any{"month": in.Month, "employeeIDs": in.EmployeeIDs, "component": comp}, nil, &out); err != nil {
+					map[string]any{"employeeIDs": in.EmployeeIDs, "component": comp}, nil, &out); err != nil {
 					return nil, err
 				}
 			default:

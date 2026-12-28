@@ -111,6 +111,7 @@ type DeleteInput struct {
 	EmployeeID int64  `json:"employeeId,omitempty" jsonschema:"For employee_bank_account, static_component, additional_component and extra_info."`
 	Month      string `json:"month,omitempty" jsonschema:"YYYY-MM. For additional_component and extra_info; for ed_sale, its salary month."`
 	Date       string `json:"date,omitempty" jsonschema:"For work_log: the day it was recorded, YYYY-MM-DD."`
+	DeletedBy  int64  `json:"deletedByEmployeeId,omitempty" jsonschema:"For work_log: the employee deleting it, as the dashboard asks (get_employees lists them). Ask the user who it is."`
 }
 
 // payrollKinds hold salary or bank data: deleting them needs
@@ -122,6 +123,7 @@ type deletion struct {
 	fields  []approval.Field
 	backend string // vmedis or hris
 	path    string
+	headers map[string]string
 }
 
 // DeleteRecord is delete_record: every delete the dashboard offers, each
@@ -198,6 +200,13 @@ func DeleteRecord(t *approval.Tools, v *vmedis.Writer, h *hris.Writer) mcpserver
 			if _, err := time.Parse(time.DateOnly, in.Date); err != nil {
 				return deletion{}, mcpserver.UserError{Message: "Give date, the day the work log was recorded (YYYY-MM-DD)."}
 			}
+			if in.DeletedBy <= 0 {
+				return deletion{}, mcpserver.UserError{Message: "Give deletedByEmployeeId, the employee deleting the work log, as the dashboard asks (get_employees lists them)."}
+			}
+			deleter, err := hris.EmployeeByID(ctx, h, caller, in.DeletedBy)
+			if err != nil {
+				return deletion{}, err
+			}
 			var logs []struct {
 				ID       int64 `json:"id"`
 				Employee struct {
@@ -220,8 +229,12 @@ func DeleteRecord(t *approval.Tools, v *vmedis.Writer, h *hris.Writer) mcpserver
 					for _, u := range l.Units {
 						work = append(work, u.WorkType.Name+" "+u.WorkOutcome)
 					}
+					// HRIS records who deleted it: X-Employee-ID, as the
+					// dashboard's delete dialog sends.
 					return deletion{label: "catatan kerja #" + id, backend: "hris", path: "/v1/work-logs/" + id,
-						fields: []approval.Field{{Label: "Karyawan", Value: l.Employee.Name}, {Label: "Pekerjaan", Value: strings.Join(work, ", ")}, {Label: "Dicatat", Value: l.CreatedAt.In(mcpserver.Jakarta).Format("2 Jan 2006 15:04")}}}, nil
+						headers: map[string]string{"X-Employee-ID": strconv.FormatInt(in.DeletedBy, 10)},
+						fields: []approval.Field{{Label: "Karyawan", Value: l.Employee.Name}, {Label: "Pekerjaan", Value: strings.Join(work, ", ")}, {Label: "Dicatat", Value: l.CreatedAt.In(mcpserver.Jakarta).Format("2 Jan 2006 15:04")},
+							{Label: "Dihapus oleh", Value: deleter.Name, FromAssistant: true}}}, nil
 				}
 			}
 			return deletion{}, mcpserver.UserError{Message: "No work log with that id on " + in.Date + "."}
@@ -396,7 +409,7 @@ func DeleteRecord(t *approval.Tools, v *vmedis.Writer, h *hris.Writer) mcpserver
 			if d.backend == "hris" {
 				w = h.Writer
 			}
-			if _, err := w.Send(ctx, caller, http.MethodDelete, d.path, nil, nil, nil, nil); err != nil {
+			if _, err := w.Send(ctx, caller, http.MethodDelete, d.path, nil, nil, d.headers, nil); err != nil {
 				return approval.Outcome{}, err
 			}
 			return approval.Outcome{Message: fmt.Sprintf("Dihapus: %s.", d.label), Result: map[string]any{"kind": in.Kind, "deleted": d.label}}, nil
