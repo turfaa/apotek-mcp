@@ -72,29 +72,29 @@ type SearchDrugsInput struct {
 	PageSize int      `json:"pageSize,omitempty" jsonschema:"Drugs per page, 1 to 200. Default 50."`
 }
 
-type drugStock struct {
-	Unit     string  `json:"unit"`
-	Quantity float64 `json:"quantity"`
-}
-
+// Stocks are passed on as vmedis-proxy-api gives them: "<quantity> <unit>",
+// e.g. "10 TABLET" (its OpenAPI Stock schema). The unit can be empty.
 type drugUnit struct {
 	Unit                   string  `json:"unit"`
 	ParentUnit             string  `json:"parentUnit,omitempty"`
 	ConversionToParentUnit float64 `json:"conversionToParentUnit,omitempty"`
-	PriceOne               float64 `json:"priceOne,omitempty"`
-	PriceTwo               float64 `json:"priceTwo,omitempty"`
-	PriceThree             float64 `json:"priceThree,omitempty"`
+	// UnitOrder: the smallest unit has the lowest order.
+	UnitOrder  int     `json:"unitOrder"`
+	PriceOne   float64 `json:"priceOne"`
+	PriceTwo   float64 `json:"priceTwo"`
+	PriceThree float64 `json:"priceThree"`
 }
 
 type drug struct {
-	VmedisCode         string      `json:"vmedisCode"`
-	Name               string      `json:"name"`
-	Manufacturer       string      `json:"manufacturer,omitempty"`
-	Supplier           string      `json:"supplier,omitempty"`
-	MinimumStock       drugStock   `json:"minimumStock"`
-	Stocks             []drugStock `json:"stocks"`
-	Units              []drugUnit  `json:"units"`
-	StockUnconvertible bool        `json:"stockUnconvertible,omitempty"`
+	VmedisCode         string     `json:"vmedisCode"`
+	KFACode            string     `json:"kfaCode,omitempty"`
+	Name               string     `json:"name"`
+	Manufacturer       string     `json:"manufacturer,omitempty"`
+	Supplier           string     `json:"supplier,omitempty"`
+	MinimumStock       string     `json:"minimumStock,omitempty"`
+	Stocks             []string   `json:"stocks"`
+	Units              []drugUnit `json:"units"`
+	StockUnconvertible bool       `json:"stockUnconvertible,omitempty"`
 }
 
 type searchDrugsResult struct {

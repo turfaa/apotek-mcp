@@ -107,7 +107,7 @@ func setup(t *testing.T) *env {
 			e.mu.Lock()
 			e.drugCalls = append(e.drugCalls, r.Header.Clone())
 			e.mu.Unlock()
-			fmt.Fprint(w, `{"drugs":[{"vmedisCode":"OB1","name":"Paracetamol 500","stocks":[{"unit":"Tablet","quantity":3}],"minimumStock":{"unit":"Tablet","quantity":10},"units":[{"unit":"Tablet","unitOrder":1,"priceOne":500}]}],"total":1,"page":1,"pageSize":50}`)
+			fmt.Fprint(w, `{"drugs":[{"vmedisCode":"OB1","name":"Paracetamol 500","kfaCode":"93001","manufacturer":"Contoh Farma","stocks":["3 TABLET","1 STRIP"],"minimumStock":"10 TABLET","units":[{"unit":"TABLET","parentUnit":"STRIP","conversionToParentUnit":10,"unitOrder":1,"priceOne":500,"priceTwo":450,"priceThree":550},{"unit":"STRIP","unitOrder":2,"priceOne":5000,"priceTwo":4500,"priceThree":5500}]}],"total":1,"page":1,"pageSize":50}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -495,7 +495,9 @@ func TestConnectAndSearch(t *testing.T) {
 		t.Fatalf("tools/list: %d %v", r.status, r.body)
 	}
 	text, isErr := toolText(t, e.callSearch(tok["access_token"].(string)))
-	if isErr || !strings.Contains(text, "Paracetamol 500") {
+	// Stocks are strings in vmedis-proxy-api's OpenAPI spec ("10 TABLET");
+	// the fake above follows it, and they reach the assistant unchanged.
+	if isErr || !strings.Contains(text, "Paracetamol 500") || !strings.Contains(text, `"minimumStock":"10 TABLET"`) || !strings.Contains(text, `"3 TABLET"`) {
 		t.Fatalf("search_drugs: %s", text)
 	}
 	e.mu.Lock()
