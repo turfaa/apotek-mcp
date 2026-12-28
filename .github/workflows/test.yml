@@ -5,6 +5,9 @@ on:
     branches: [main]
     tags-ignore: ['**']
   pull_request:
+  # Daily, to catch backend changes the tools don't follow yet.
+  schedule:
+    - cron: '0 22 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -45,6 +48,9 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "Not gofmt-clean:"; echo "$unformatted"; gofmt -d .; exit 1
           fi
+
+      - name: Use the backends' latest OpenAPI specs
+        run: scripts/update-specs.sh && git diff --stat -- internal/fakebackend/openapi
 
       - name: Test
         env:

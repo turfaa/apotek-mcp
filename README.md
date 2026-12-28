@@ -17,7 +17,8 @@ Claude Code and ChatGPT.
     any flow that takes a client-signed JWT. None is enabled today.
 - **Sign-in on the dashboard.** The authorization endpoint sends the browser to
   the dashboard's `/assistant/connect` page. A signed-in admin approves there,
-  choosing read-only or read and write. The browser then comes back to
+  choosing read-only or read and write, and whether to include salary,
+  journal and bank data. The browser then comes back to
   `/authorize/{request}` to finish.
 
 ## Who can connect
@@ -56,13 +57,35 @@ Only these return addresses are kept from a document
 |---|---|
 | `apotek.read` | Read tools |
 | `apotek.write` | Write tools (none yet) |
+| `apotek.payroll` | Salary, bonus, financial journal and bank account data, with either access level. Granted only if the client asked for it, and only when the admin ticks "Sertakan gaji, jurnal, dan rekening bank" |
 | `offline_access` | A refresh token |
 
-A connection sees only the tools its scopes allow.
+A connection sees only the tools its scopes allow. Payroll data also needs
+`payroll_tools: true` in the configuration. Without both, payroll tools
+aren't offered, and other tools leave those fields out and name them in
+`omitted`.
 
-| Tool | Scope | What it does |
-|---|---|---|
-| `search_drugs` | `apotek.read` | Search drugs by name or code, or find those out of stock or below their minimum |
+Read tools (all GET only, against vmedis-proxy-api and apotek-hris):
+
+| Area | Tools |
+|---|---|
+| Stock and prices | `search_drugs`, `get_drug_history`, `get_stock_opnames` |
+| Sales and shifts | `get_sales_statistics`, `get_sold_drugs`, `find_sales_invoices`, `get_shifts` |
+| Purchasing | `get_reorder_recommendations`, `find_purchase_orders`, `find_purchase_invoices`, `get_suppliers`, `get_invoice_calculators`, `find_rejected_drugs` |
+| Debts and bank | `get_supplier_debts` (live), `get_payment_files`, `get_bank_accounts` (payroll) |
+| Employees | `get_employees`, `get_attendance`, `get_work_logs`, `get_ed_sales` |
+| Salary | `get_salary` (payroll), `get_salary_snapshots` (payroll) |
+| Accounting | `search_journals`, `get_journal` (both live; payroll unless `journals_need_payroll: false`) |
+| System | `get_sync_status`, `get_vmedis_tokens` |
+
+Left out without `apotek.payroll`: suppliers' `bankAccountNumber`, bank
+accounts in supplier debts and payment files, `shiftFee` in employees and
+work logs, and bonus amounts and rates in ED sales. Patient names are left
+out unless a call sets `includePatientNames`. Vmedis session tokens and bank
+files are never returned. PDFs are dashboard links.
+
+`internal/server/endpoints.go` lists every backend endpoint with the tools
+that use it, or why none does; a test fails when a backend adds one.
 
 Every tool call:
 - is rate limited to 60 a minute per connection, and 10 for live Vmedis reads;
@@ -83,7 +106,7 @@ The dashboard proxies `/api/assistant/*` to `/internal/v1/*`. It sets
 | Endpoint | Does |
 |---|---|
 | `GET /internal/v1/connect/{id}` | A pending connect request: client, verified host, return address, account |
-| `POST /internal/v1/connect/{id}` | `{"decision":"approve","access":"read"\|"read_write"}` or `{"decision":"refuse"}`. Returns `{"redirectTo"}` |
+| `POST /internal/v1/connect/{id}` | `{"decision":"approve","access":"read"\|"read_write","payroll":bool}` or `{"decision":"refuse"}`. `payroll` is refused unless the request's `payrollOffered`. Returns `{"redirectTo"}` |
 | `GET /internal/v1/connections` | Active connections, plus those ended in the last 30 days |
 | `DELETE /internal/v1/connections/{id}` | End a connection |
 | `GET /internal/v1/server` | The MCP address to add |
@@ -100,8 +123,13 @@ go run . -c config/config.yaml -c config/secret.yaml serve
 ## Testing
 
 The end-to-end tests in `internal/server` need a throwaway Postgres. They run
-sign-in, tokens and tool calls against fakes of vmedis-proxy-api and of the
-metadata documents, including every refusal:
+sign-in, tokens and tool calls against fakes of vmedis-proxy-api, apotek-hris
+and the metadata documents. The fakes (`internal/fakebackend`) check every
+request and response against the backends' OpenAPI specs, fail on any
+request from a tool that isn't a GET, and plant values in payroll and
+patient fields: `TestPayrollNeverLeaks` calls every tool in every mode and
+searches the results for them. `scripts/update-specs.sh` refreshes the
+specs; CI runs it first. The tests include every refusal:
 - a staff account
 - an admin demoted while connected
 - an ended connection
@@ -110,6 +138,8 @@ metadata documents, including every refusal:
 - a wrong return address or client host
 - a wrong audience
 - a read-only connection
+- payroll tools without `apotek.payroll`, or with payroll data switched off
+- the payroll permission granted when the client didn't ask for it
 - missing PKCE
 - a replayed JWT ID
 

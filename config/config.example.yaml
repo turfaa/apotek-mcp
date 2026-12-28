@@ -10,5 +10,15 @@ dashboard_url: http://localhost:3000
 public_addr: :8080
 internal_addr: :8081
 
-# vmedis-proxy-api's /api base: roles and drugs come from it.
+# vmedis-proxy-api's /api base: roles and pharmacy data come from it.
 vmedis_proxy_url: http://localhost:8080/api
+# apotek-hris's /api base: employees, attendance and salaries.
+hris_proxy_url: http://localhost:8090/api
+
+# Salary, journal and bank data for connections with apotek.payroll. Off:
+# payroll tools aren't offered and other tools leave those fields out.
+payroll_tools: false
+# Journal search needs apotek.payroll (entries for posted salaries carry the
+# amounts). false lets every read connection search journals, and so see
+# posted salaries, but only while payroll_tools is on.
+journals_need_payroll: true

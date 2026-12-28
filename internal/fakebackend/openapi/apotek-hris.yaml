@@ -1,0 +1,3175 @@
+openapi: 3.1.0
+info:
+  title: Apotek HRIS API
+  version: 1.0.0
+  description: |
+    Human Resource Information System API for pharmacy operations.
+
+    Features:
+    - Employee management
+    - Work log tracking with multiple work types
+    - Attendance tracking
+    - Comprehensive salary calculation system
+    - Salary snapshots for historical records
+    - ED sales: a bonus for near-expired drugs sold at a discount
+  license:
+    name: GNU General Public License v3.0
+    url: https://www.gnu.org/licenses/gpl-3.0.html
+
+servers:
+  - url: http://localhost:8080
+    description: Development server
+
+tags:
+  - name: Documentation
+    description: API documentation endpoints
+  - name: Health
+    description: Health check endpoints
+  - name: Employees
+    description: Employee management
+  - name: Work Types
+    description: Work type configuration
+  - name: Work Logs
+    description: Work log tracking
+  - name: Attendance
+    description: Attendance tracking and management
+  - name: Salary
+    description: Salary calculation and components
+  - name: ED Sales
+    description: |
+      Near-expired (ED) drugs sold at a discount, and the bonus their seller
+      gets in salary ("Bonus penjualan ED"). Sale lines are read from
+      vmedis-proxy-api, which authorises the X-Email header as admin or staff.
+
+paths:
+  /docs:
+    get:
+      tags:
+        - Documentation
+      summary: Interactive API documentation
+      description: Get the interactive HTML API documentation (rendered with Redoc)
+      responses:
+        '200':
+          description: HTML documentation page
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /docs/openapi.yaml:
+    get:
+      tags:
+        - Documentation
+      summary: OpenAPI specification
+      description: Get the OpenAPI 3.1.0 specification in YAML format
+      responses:
+        '200':
+          description: OpenAPI specification
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Check if the service is running and database is accessible
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+        '503':
+          description: Service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/employees:
+    get:
+      tags:
+        - Employees
+      summary: List all employees
+      description: Get a list of all employees in the system
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Employee'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Employees
+      summary: Create a new employee
+      description: Add a new employee to the system
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEmployeeRequest'
+      responses:
+        '201':
+          description: Employee created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/employees/{employeeID}:
+    get:
+      tags:
+        - Employees
+      summary: Get an employee
+      description: Get a single employee by ID
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '400':
+          description: Invalid employee ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Employee not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    put:
+      tags:
+        - Employees
+      summary: Update an employee
+      description: Update an existing employee's data
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEmployeeRequest'
+      responses:
+        '200':
+          description: Employee updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The Vmedis salesman name or cashier username belongs to another employee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Employee not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/work-types:
+    get:
+      tags:
+        - Work Types
+      summary: List all work types
+      description: Get a list of all configured work types
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkType'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Work Types
+      summary: Create a new work type
+      description: Add a new work type configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWorkTypeRequest'
+      responses:
+        '201':
+          description: Work type created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkType'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/work-logs:
+    get:
+      tags:
+        - Work Logs
+      summary: List work logs
+      description: |
+        Get the work logs created in a period, optionally of one employee.
+
+        The period is `from` to `to` (whole days), or the single day `date`,
+        or today when neither is given; `from` without `to` runs until the end of today.
+
+        Without `page` or `pageSize` every match is returned, in no particular order.
+        With either, one page is returned, newest first, and the number of matches is
+        sent in the `X-Total-Count` header. The body is a bare array either way.
+      parameters:
+        - name: date
+          in: query
+          required: false
+          description: A single day (YYYY-MM-DD). Ignored when `from` is set.
+          schema:
+            type: string
+            format: date
+        - name: from
+          in: query
+          required: false
+          description: First day of the period (YYYY-MM-DD).
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: Last day of the period (YYYY-MM-DD), used with `from`. Defaults to today.
+          schema:
+            type: string
+            format: date
+        - name: employeeID
+          in: query
+          required: false
+          description: Only this employee's work logs.
+          schema:
+            type: integer
+            format: int64
+        - name: page
+          in: query
+          required: false
+          description: 1-based page number. Setting it pages the list.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: pageSize
+          in: query
+          required: false
+          description: Work logs per page. Setting it pages the list.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Successful response
+          headers:
+            X-Total-Count:
+              description: Number of matching work logs. Sent only for a paged list.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkLog'
+        '400':
+          description: Invalid date, employeeID, page or pageSize
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Work Logs
+      summary: Create a new work log
+      description: Record a new work log for an employee
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWorkLogRequest'
+      responses:
+        '201':
+          description: Work log created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkLog'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/work-logs/{workLogID}/for-patient:
+    get:
+      tags:
+        - Work Logs
+      summary: Print work log for patient
+      description: Generate a patient-facing printout of a work log
+      parameters:
+        - name: workLogID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Work log printout generated
+        '404':
+          description: Work log not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/work-logs/{workLogID}:
+    delete:
+      tags:
+        - Work Logs
+      summary: Delete work log
+      description: Soft delete a work log (sets deleted_at timestamp)
+      parameters:
+        - name: workLogID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: Work log deleted successfully
+        '404':
+          description: Work log not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances:
+    get:
+      tags:
+        - Attendance
+      summary: Get attendances between dates
+      description: Retrieve attendance records for a date range
+      parameters:
+        - name: startDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: endDate
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Attendance'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances/types:
+    get:
+      tags:
+        - Attendance
+      summary: List attendance types
+      description: Get all configured attendance types
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttendanceType'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Attendance
+      summary: Create attendance type
+      description: Add a new attendance type configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAttendanceTypeRequest'
+      responses:
+        '201':
+          description: Attendance type created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttendanceType'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances/types/{typeID}/enable-quota:
+    post:
+      tags:
+        - Attendance
+      summary: Enable quota for attendance type
+      description: |
+        Convert a non-quota-ed attendance type to be quota-enforced by setting `hasQuota` to `true`.
+
+        Once enabled, this change is irreversible — converting a quota-enforced type back to non-quota is not allowed.
+
+        After enabling quota, employee quotas must be allocated via the set employee quota endpoint before
+        employees can use this attendance type.
+      parameters:
+        - name: typeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Quota enabled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttendanceType'
+        '400':
+          description: Attendance type already has quota enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Attendance type not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances/quotas:
+    get:
+      tags:
+        - Attendance
+      summary: Get all attendance quotas
+      description: >-
+        Get all attendance quota allocations grouped by attendance type.
+        Every employee is included for each quota-enabled attendance type.
+        If an employee does not have a quota entry for a given type, their remaining quota is returned as 0.
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttendanceTypeQuotaPage'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances/quotas/{employeeID}:
+    get:
+      tags:
+        - Attendance
+      summary: Get employee attendance quotas
+      description: Get all attendance quota allocations for a specific employee
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EmployeeAttendanceQuota'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances/quotas/{employeeID}/{typeID}:
+    put:
+      tags:
+        - Attendance
+      summary: Set employee attendance quota
+      description: Set the remaining quota for a specific employee and attendance type. Use this to allocate or reset an employee's quota for a quota-enabled attendance type.
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: typeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetEmployeeAttendanceQuotaRequest'
+      responses:
+        '200':
+          description: Quota set successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeAttendanceQuota'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Employee or attendance type not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances/quotas/audit-logs:
+    get:
+      tags:
+        - Attendance
+      summary: Get all quota audit logs
+      description: Get all attendance quota audit logs across all employees, ordered by most recent first.
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/QuotaAuditLog'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances/quotas/audit-logs/{employeeID}:
+    get:
+      tags:
+        - Attendance
+      summary: Get employee quota audit logs
+      description: Get attendance quota audit logs for a specific employee, ordered by most recent first.
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/QuotaAuditLog'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/attendances/{employeeID}/{date}:
+    put:
+      tags:
+        - Attendance
+      summary: Upsert attendance
+      description: |
+        Create or update attendance record for an employee on a specific date.
+
+        If the attendance type has a quota (`hasQuota: true`), the employee's remaining quota will be
+        decremented by 1. If the quota is zero (or not allocated), the request will be rejected with a 400 error.
+
+        If the employee already has an attendance record on that date with a quota-type, changing to a
+        different type will restore the old quota before deducting from the new type.
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: date
+          in: path
+          required: true
+          schema:
+            type: string
+            format: date
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertAttendanceRequest'
+      responses:
+        '200':
+          description: Attendance upserted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attendance'
+        '400':
+          description: Invalid request or quota exhausted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/{employeeID}/static-components:
+    get:
+      tags:
+        - Salary
+      summary: Get employee static components
+      description: Retrieve all static salary components for an employee
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StaticComponent'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Salary
+      summary: Create static component
+      description: Add a new static salary component for an employee
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStaticComponentRequest'
+      responses:
+        '201':
+          description: Static component created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaticComponent'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/{employeeID}/static-components/{id}:
+    delete:
+      tags:
+        - Salary
+      summary: Delete static component
+      description: Remove a static salary component
+      parameters:
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: Static component deleted successfully
+        '404':
+          description: Static component not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/{month}/{employeeID}/additional-components:
+    get:
+      tags:
+        - Salary
+      summary: Get employee additional components
+      description: Retrieve additional salary components for an employee in a specific month
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdditionalComponent'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Salary
+      summary: Create additional component
+      description: Add a new additional salary component for an employee in a specific month
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAdditionalComponentRequest'
+      responses:
+        '201':
+          description: Additional component created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdditionalComponent'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/{month}/{employeeID}/additional-components/{id}:
+    delete:
+      tags:
+        - Salary
+      summary: Delete additional component
+      description: Remove an additional salary component
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: Additional component deleted successfully
+        '404':
+          description: Additional component not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/{month}/additional-components/bulk:
+    post:
+      tags:
+        - Salary
+      summary: Bulk create additional components
+      description: |
+        Create additional salary components for multiple employees at once in a specific month.
+        This is an all-or-nothing operation - if any employee ID is invalid, the entire operation fails.
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkCreateAdditionalComponentRequest'
+      responses:
+        '200':
+          description: All components created successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdditionalComponent'
+        '400':
+          description: Invalid request or one or more employee IDs not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/{month}/{employeeID}/extra-infos:
+    get:
+      tags:
+        - Salary
+      summary: Get employee extra infos
+      description: Retrieve extra information notes for an employee in a specific month
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ExtraInfo'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Salary
+      summary: Create extra info
+      description: Add extra information note for an employee in a specific month
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateExtraInfoRequest'
+      responses:
+        '201':
+          description: Extra info created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtraInfo'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/{month}/{employeeID}/extra-infos/{id}:
+    delete:
+      tags:
+        - Salary
+      summary: Delete extra info
+      description: Remove an extra information note
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: Extra info deleted successfully
+        '404':
+          description: Extra info not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/{month}/{employeeID}:
+    get:
+      tags:
+        - Salary
+      summary: Calculate employee salary
+      description: Calculate the total salary for an employee in a specific month, including static, additional, and dynamic components
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+        - name: employeeID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Salary calculated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salary'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/snapshots:
+    get:
+      tags:
+        - Salary
+      summary: List salary snapshots
+      description: Retrieve salary snapshots with optional filtering by employee and/or month
+      parameters:
+        - name: employeeID
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: month
+          in: query
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: '2024-12'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Snapshot'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Salary
+      summary: Create salary snapshot
+      description: Create a snapshot of an employee's salary for a specific month to preserve historical data
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSnapshotRequest'
+      responses:
+        '201':
+          description: Snapshot created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/snapshots/{id}:
+    get:
+      tags:
+        - Salary
+      summary: Get salary snapshot
+      description: Retrieve a specific salary snapshot by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+        '404':
+          description: Snapshot not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags:
+        - Salary
+      summary: Delete salary snapshot
+      description: |
+        Soft delete a salary snapshot. A snapshot with journal entries posted
+        (or being posted) to Vmedis can't be deleted: fix the entries in
+        Vmedis instead.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Snapshot deleted successfully
+        '404':
+          description: Snapshot not found, or already deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The snapshot has journal entries in Vmedis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/snapshots/{id}/pdf:
+    get:
+      tags:
+        - Salary
+      summary: Download a snapshot's pay slip (PDF)
+      description: |
+        Renders the pay slip (slip gaji) of a salary snapshot as an A4 PDF on the
+        pharmacy letterhead. Every number comes from the stored snapshot. The
+        employee's current name is used; a deleted employee is shown as
+        "Karyawan #<id>". The file is named `YYYY-MM - <name> - Slip Gaji.pdf`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: The pay slip
+          headers:
+            Content-Disposition:
+              description: 'attachment with an ASCII `filename` and a UTF-8 `filename*`'
+              schema:
+                type: string
+              example: "attachment; filename=\"2026-10 - Budi - Slip Gaji.pdf\"; filename*=UTF-8''2026-10%20-%20Budi%20-%20Slip%20Gaji.pdf"
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Snapshot not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The pharmacy details for the letterhead (`pharmacy` in the config) are not set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/snapshots/{id}/journal:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: X-Email
+        in: header
+        required: true
+        description: The dashboard user's email. Sent to vmedis-proxy-api, which must know it as an admin, and recorded as the poster.
+        schema:
+          type: string
+      - name: X-Name
+        in: header
+        description: The dashboard user's name, percent-encoded (encodeURIComponent). Named in the keterangan; the email is used without it.
+        schema:
+          type: string
+    get:
+      tags:
+        - Salary
+      summary: Get a snapshot's Vmedis journal entries
+      description: |
+        The journal entries (Data Jurnal Keuangan) the snapshot posts to
+        Vmedis, merged with the ones recorded:
+
+        - a `salary` line, Bank (credit) → Gaji Karyawan (debit), of the
+          snapshot's Total Tanpa Utang;
+        - a `debt` line per component whose description contains "utang",
+          Piutang Pegawai (credit) → Bank (debit), of the component's absolute
+          total. One with a positive total (a loan paid out) is never
+          postable.
+
+        Every entry is dated the last day of the snapshot's month
+        (`journalDate`). Unposted lines show the keterangan they'd get when
+        posted by the requesting user; recorded ones show what was sent.
+      responses:
+        '200':
+          description: The snapshot's journal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotJournal'
+        '404':
+          description: Snapshot not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags:
+        - Salary
+      summary: Post a snapshot to the Vmedis journal
+      description: |
+        The first time (journal status `none`), records and posts the salary
+        entry and one repayment entry per chosen utang component, through
+        vmedis-proxy-api. Once anything is posted, `debtComponentIndexes` is
+        ignored and only the entries that failed, or whose outcome is
+        unknown, are sent again; posted entries are never re-sent. Each
+        entry is sent with its own idempotency key
+        (`hris-snapshot-<id>-<kind>-<index>`), and an entry whose outcome is
+        unknown is looked up in Vmedis (by date, keterangan and amount)
+        before being sent again.
+
+        Responds with the journal after the attempt, whatever each entry's
+        outcome: check each line's `entry.status`. A month's salary of an
+        employee is posted from one snapshot only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostSnapshotJournalRequest'
+      responses:
+        '200':
+          description: The snapshot's journal after the attempt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotJournal'
+        '400':
+          description: Invalid request, e.g. a component that is not a postable utang, Total Tanpa Utang not above 0, or no X-Email
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Snapshot not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Another snapshot of the employee's month is posted, or nothing is left to send
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: string
+                  otherSnapshotID:
+                    type: integer
+                    format: int64
+        '503':
+          description: The journal accounts or `vmedis_proxy.base_url` are not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/snapshots/slips.zip:
+    get:
+      tags:
+        - Salary
+      summary: Download a month's pay slips (ZIP)
+      description: |
+        Renders the pay slip of every snapshot of a month, optionally of one
+        employee, into a ZIP named `YYYY-MM - Slip Gaji.zip`. Files are ordered by
+        name; when an employee has several snapshots for the month, the later
+        ones are suffixed " (2)", " (3)", ….
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+          example: '2026-10'
+        - name: employeeID
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: The pay slips
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: "attachment; filename=\"2026-10 - Slip Gaji.zip\"; filename*=UTF-8''2026-10%20-%20Slip%20Gaji.zip"
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Missing or invalid month or employee ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No snapshots match
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The pharmacy details for the letterhead are not set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/salary/snapshots/bifast/preview:
+    get:
+      tags:
+        - Salary
+      summary: Preview a month's OCBC BI-FAST transfer file
+      description: |
+        Lists every employee with a snapshot in the month (only `employeeID`
+        when it is set), with the amount the file would pay them (the
+        snapshot's `salary.total`, net after utang) and their bank account.
+        Employees with more than one snapshot are listed in `duplicates`
+        instead of `rows`; no file can be made while there are any.
+        Rows are ordered by employee name.
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+          example: '2026-10'
+        - name: employeeID
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: The preview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BIFASTPreview'
+        '400':
+          description: Missing or invalid month or employee ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No snapshots match
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The OCBC transfer settings (`bank_transfer`) are not set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/snapshots/bifast.txt:
+    post:
+      tags:
+        - Salary
+      summary: Download an OCBC BI-FAST transfer file
+      description: |
+        Makes an OCBC Business Non Bulk File Upload file paying each
+        employee their snapshot's `salary.total` for the month: by BI-FAST
+        (FAST01), or by Internal Fund Transfer (IFT) when their account is
+        at OCBC (NISPIDJA, or SYONIDJ1 OCBC UUS). It is dated today
+        (Asia/Jakarta). Every line is 7709 ASCII characters, CRLF-terminated. The CustomerRef is `GJ<YYYYMM>-<employeeID>` with
+        OCBC's DoubleCheck_CustRefNo on, so OCBC refuses the same salary
+        twice. The selection is checked again here, whatever the preview
+        said. Each download is logged with `X-Email`, the month, the count
+        and the total (no account details).
+      parameters:
+        - name: X-Email
+          in: header
+          required: false
+          schema:
+            type: string
+          description: The dashboard user downloading the file, for the log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenderBIFASTRequest'
+      responses:
+        '200':
+          description: The transfer file
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: "attachment; filename=\"OCBC_BIFAST_GAJI_2026-10_20261128.txt\"; filename*=UTF-8''OCBC_BIFAST_GAJI_2026-10_20261128.txt"
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            text/plain:
+              schema:
+                type: string
+        '400':
+          description: Invalid body, missing month or empty `employeeIDs`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The month has no snapshots
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: An employee asked for has more than one snapshot in the month
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Some employees asked for cannot be paid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BIFASTSelectionError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The OCBC transfer settings (`bank_transfer`) are not set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/bank-accounts:
+    get:
+      tags:
+        - Salary
+      summary: List employees' bank accounts
+      description: |
+        The accounts salaries are transferred to. They are personal data:
+        served only under `/salary` (ADMIN), never under `/employees`.
+      responses:
+        '200':
+          description: Every bank account, ordered by employee ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BankAccount'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/bank-accounts/{employeeID}:
+    parameters:
+      - name: employeeID
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    get:
+      tags:
+        - Salary
+      summary: Get an employee's bank account
+      responses:
+        '200':
+          description: The bank account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankAccount'
+        '404':
+          description: The employee has no bank account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags:
+        - Salary
+      summary: Set an employee's bank account
+      description: |
+        Creates or replaces the bank account. The BIC must be on OCBC's
+        BI-FAST participant list, or be OCBC itself (NISPIDJA). The account number is 1 to 19 digits; the
+        account name 1 to 100 letters, digits, spaces and `. , / - '`
+        (spaces are collapsed).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutBankAccountRequest'
+      responses:
+        '200':
+          description: The saved bank account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankAccount'
+        '400':
+          description: Invalid bank account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The employee does not exist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags:
+        - Salary
+      summary: Remove an employee's bank account
+      responses:
+        '200':
+          description: Removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '404':
+          description: The employee has no bank account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/salary/bifast/participants:
+    get:
+      tags:
+        - Salary
+      summary: List OCBC's BI-FAST participant banks
+      description: |
+        The banks a salary can be transferred to, with each bank's name
+        exactly as OCBC spells it (OCBC refuses any other spelling), plus
+        OCBC itself (NISPIDJA, "BANK OCBC NISP"). Ordered by name.
+      responses:
+        '200':
+          description: The participants
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BIFASTParticipant'
+
+  /api/v1/ed-sales:
+    get:
+      tags:
+        - ED Sales
+      summary: List a month's ED sales
+      description: The live ED sales whose bonus is paid in the month (their salary month), with a recap per employee.
+      parameters:
+        - name: month
+          in: query
+          required: true
+          schema:
+            type: string
+            example: "2026-12"
+        - name: employeeID
+          in: query
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: The month's ED sales
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EDSalesMonth'
+        '400':
+          $ref: '#/components/responses/EDSaleError'
+    post:
+      tags:
+        - ED Sales
+      summary: Record ED sales
+      description: |
+        Records sale lines as ED sales, all or none. Every value (drug, amount,
+        price, discount, sale time, salesman, cashier) is copied from
+        vmedis-proxy-api; the request names the lines only. The recipient is the
+        employee linked to the sale's salesman, or, without a salesman, to its
+        cashier. employeeId is required when that name is linked to no employee,
+        and refused otherwise. When the recipient's salary for the sale month
+        has a snapshot, the bonus moves to the first later month without one.
+      parameters:
+        - $ref: '#/components/parameters/XEmail'
+        - $ref: '#/components/parameters/XName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEDSalesRequest'
+      responses:
+        '201':
+          description: The records
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [records]
+                properties:
+                  records:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EDSale'
+        '400':
+          $ref: '#/components/responses/EDSaleError'
+        '409':
+          $ref: '#/components/responses/EDSaleError'
+        '502':
+          $ref: '#/components/responses/EDSaleError'
+
+  /api/v1/ed-sales/candidates:
+    get:
+      tags:
+        - ED Sales
+      summary: Search sale lines to record
+      description: Sale lines (at most 50; only discounted ones unless discounted=false) sold in the range (at most 31 days), matching the invoice number or drug name.
+      parameters:
+        - $ref: '#/components/parameters/XEmail'
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: until
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: discounted
+          in: query
+          description: Only lines with a discount (the default); false includes lines without one.
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: The candidates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EDSaleCandidates'
+        '400':
+          $ref: '#/components/responses/EDSaleError'
+        '502':
+          $ref: '#/components/responses/EDSaleError'
+
+  /api/v1/ed-sales/vmedis-accounts:
+    get:
+      tags:
+        - ED Sales
+      summary: List Vmedis salesmen and cashiers
+      description: The salesman names and cashier usernames of the last 180 days of sales, to link employees to.
+      parameters:
+        - $ref: '#/components/parameters/XEmail'
+      responses:
+        '200':
+          description: The accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [salesmen, cashiers]
+                properties:
+                  salesmen:
+                    type: array
+                    items:
+                      type: string
+                  cashiers:
+                    type: array
+                    items:
+                      type: string
+        '502':
+          $ref: '#/components/responses/EDSaleError'
+
+  /api/v1/ed-sales/{id}:
+    delete:
+      tags:
+        - ED Sales
+      summary: Delete an ED sale
+      description: Soft-deletes the record, storing who deleted it. Refused once its salary month has a snapshot.
+      parameters:
+        - $ref: '#/components/parameters/XEmail'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          $ref: '#/components/responses/EDSaleError'
+        '409':
+          $ref: '#/components/responses/EDSaleError'
+
+  /api/v1/ed-sales/{id}/recipient:
+    put:
+      tags:
+        - ED Sales
+      summary: Change an ED sale's recipient
+      description: |
+        Gives the record another employee and works its salary month out again.
+        Refused once the current salary month has a snapshot. The dashboard
+        allows it to admins only.
+      parameters:
+        - $ref: '#/components/parameters/XEmail'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [employeeId]
+              properties:
+                employeeId:
+                  type: integer
+                  format: int64
+      responses:
+        '200':
+          description: The changed record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EDSale'
+        '400':
+          $ref: '#/components/responses/EDSaleError'
+        '404':
+          $ref: '#/components/responses/EDSaleError'
+        '409':
+          $ref: '#/components/responses/EDSaleError'
+
+components:
+  parameters:
+    XEmail:
+      name: X-Email
+      in: header
+      required: true
+      description: The logged-in user's email, set by the dashboard. Required for writes; forwarded to vmedis-proxy-api.
+      schema:
+        type: string
+    XName:
+      name: X-Name
+      in: header
+      description: The logged-in user's name, URL-encoded. Defaults to the email.
+      schema:
+        type: string
+
+  responses:
+    EDSaleError:
+      description: An ED sales error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, message]
+            properties:
+              code:
+                type: string
+                description: |
+                  invalid_request, missing_email, duplicate_line, line_not_found,
+                  recipient_required, recipient_resolved,
+                  employee_not_found, already_recorded, snapshot_exists,
+                  not_found, proxy_refused or proxy_failed.
+              message:
+                type: string
+              invoiceNumber:
+                type: string
+
+  schemas:
+    EDSale:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        employee:
+          type: object
+          properties:
+            id: {type: integer, format: int64}
+            name: {type: string}
+        recipientSource: {type: string, enum: [salesman, cashier, manual]}
+        invoiceNumber: {type: string}
+        idInSale: {type: integer}
+        soldAt: {type: string, format: date-time}
+        saleMonth: {type: string, example: "2026-12"}
+        salaryMonth: {type: string, example: "2026-12", description: The month the bonus is paid in}
+        drugCode: {type: string}
+        drugName: {type: string}
+        batch: {type: string}
+        amount: {type: string}
+        unit: {type: string}
+        unitPrice: {type: string}
+        discount: {type: string, description: Rupiah}
+        base: {type: string, description: unitPrice x amount - discount}
+        bonusRate: {type: string}
+        bonus: {type: string, description: base x bonusRate, unrounded}
+        vmedisSalesman: {type: string}
+        vmedisCashier: {type: string}
+        createdByEmail: {type: string}
+        createdByName: {type: string}
+        createdAt: {type: string, format: date-time}
+        recipientChangedByEmail: {type: [string, 'null']}
+        recipientChangedAt: {type: [string, 'null'], format: date-time}
+        locked: {type: boolean, description: The salary month has a snapshot}
+
+    EDSalesMonth:
+      type: object
+      properties:
+        month: {type: string}
+        rate: {type: string, description: The rate new records get}
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/EDSale'
+        summary:
+          type: array
+          items:
+            type: object
+            properties:
+              employee:
+                type: object
+                properties:
+                  id: {type: integer, format: int64}
+                  name: {type: string}
+              lines: {type: integer}
+              base: {type: string}
+              bonus: {type: string, description: As paid in salary, rounded up per rate}
+              snapshotted: {type: boolean}
+        total:
+          type: object
+          properties:
+            base: {type: string}
+            bonus: {type: string}
+        snapshottedEmployeeIds:
+          type: array
+          items: {type: integer, format: int64}
+
+    EDSaleCandidates:
+      type: object
+      properties:
+        rate: {type: string}
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              invoiceNumber: {type: string}
+              idInSale: {type: integer}
+              soldAt: {type: string, format: date-time}
+              drugCode: {type: string}
+              drugName: {type: string}
+              batch: {type: string}
+              amount: {type: string}
+              unit: {type: string}
+              unitPrice: {type: string}
+              discount: {type: string}
+              base: {type: string}
+              bonus: {type: string}
+              salesman: {type: string}
+              cashier: {type: string}
+              recipient:
+                type: [object, 'null']
+                properties:
+                  id: {type: integer, format: int64}
+                  name: {type: string}
+              recipientSource: {type: string, enum: [salesman, cashier, '']}
+              alreadyRecorded: {type: boolean}
+              saleMonth: {type: string}
+              salaryMonth: {type: string}
+        lockedMonths:
+          type: array
+          description: Per employee, the snapshotted months from the earliest candidate's sale month on.
+          items:
+            type: object
+            properties:
+              employeeId: {type: integer, format: int64}
+              months:
+                type: array
+                items: {type: string}
+
+    CreateEDSalesRequest:
+      type: object
+      required: [lines]
+      properties:
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [invoiceNumber, idInSale]
+            properties:
+              invoiceNumber: {type: string}
+              idInSale: {type: integer}
+              employeeId:
+                type: integer
+                format: int64
+                description: Only when the sale's salesman or cashier is linked to no employee
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error message
+      required:
+        - error
+
+    Employee:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        shiftFee:
+          type: string
+          description: Decimal value as string
+          example: "100000.00"
+        showInAttendances:
+          type: boolean
+          description: Whether the employee is shown in the attendance page
+        isActive:
+          type: boolean
+          description: Whether the employee currently works at the pharmacy
+        vmedisSalesmanName:
+          type: [string, 'null']
+          description: The employee's full name as a Vmedis salesman (Sales). ED sale bonuses of sales with this salesman go to the employee.
+        vmedisCashierUsername:
+          type: [string, 'null']
+          description: The employee's Vmedis username as cashier (Kasir). ED sale bonuses of sales without a salesman go to the employee.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - shiftFee
+        - showInAttendances
+        - isActive
+        - createdAt
+        - updatedAt
+
+    CreateEmployeeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        shiftFee:
+          type: string
+          description: Decimal value as string
+          example: "100000.00"
+        showInAttendances:
+          type: boolean
+          default: true
+        isActive:
+          type: boolean
+          default: true
+      required:
+        - name
+        - shiftFee
+
+    UpdateEmployeeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        shiftFee:
+          type: string
+          description: Decimal value as string
+          example: "100000.00"
+        showInAttendances:
+          type: boolean
+          description: Keeps its current value if not provided
+        isActive:
+          type: boolean
+          description: Keeps its current value if not provided
+        vmedisSalesmanName:
+          type: string
+          maxLength: 200
+          description: Keeps its current value if not provided; an empty string unlinks. Unique across employees, ignoring case.
+        vmedisCashierUsername:
+          type: string
+          maxLength: 200
+          description: Keeps its current value if not provided; an empty string unlinks. Unique across employees, ignoring case.
+      required:
+        - name
+        - shiftFee
+
+    WorkType:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        outcomeUnit:
+          type: string
+        multiplier:
+          type: string
+          description: Decimal value as string
+          example: "1.5"
+        notes:
+          type: string
+      required:
+        - id
+        - name
+        - outcomeUnit
+        - multiplier
+        - notes
+
+    CreateWorkTypeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        outcomeUnit:
+          type: string
+        multiplier:
+          type: string
+          description: Decimal value as string
+          example: "1.5"
+        notes:
+          type: string
+      required:
+        - name
+        - multiplier
+
+    WorkLog:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        employee:
+          $ref: '#/components/schemas/Employee'
+        patientName:
+          type: string
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkLogUnit'
+        createdAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+        deletedBy:
+          type: integer
+          format: int64
+          nullable: true
+      required:
+        - id
+        - employee
+        - patientName
+        - units
+        - createdAt
+
+    WorkLogUnit:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        workType:
+          $ref: '#/components/schemas/WorkType'
+        workOutcome:
+          type: string
+        workMultiplier:
+          type: string
+          description: Decimal value as string
+          example: "1.5"
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+        deletedBy:
+          type: integer
+          format: int64
+          nullable: true
+      required:
+        - id
+        - workType
+        - workOutcome
+        - workMultiplier
+
+    CreateWorkLogRequest:
+      type: object
+      properties:
+        employeeID:
+          type: integer
+          format: int64
+        patientName:
+          type: string
+          maxLength: 100
+        units:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/CreateWorkLogUnitRequest'
+      required:
+        - employeeID
+        - patientName
+        - units
+
+    CreateWorkLogUnitRequest:
+      type: object
+      properties:
+        workTypeID:
+          type: integer
+          format: int64
+        workOutcome:
+          type: string
+      required:
+        - workTypeID
+        - workOutcome
+
+    Attendance:
+      type: object
+      properties:
+        employeeID:
+          type: integer
+          format: int64
+        date:
+          type: string
+          format: date
+        attendanceType:
+          $ref: '#/components/schemas/AttendanceType'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - employeeID
+        - date
+        - attendanceType
+        - createdAt
+        - updatedAt
+
+    AttendanceType:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        payableType:
+          type: string
+          enum: [working, benefit, none]
+        hasQuota:
+          type: boolean
+          description: Whether this attendance type enforces a per-employee quota
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - payableType
+        - hasQuota
+        - createdAt
+        - updatedAt
+
+    CreateAttendanceTypeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        payableType:
+          type: string
+          enum: [working, benefit, none]
+        hasQuota:
+          type: boolean
+          description: Whether this attendance type should enforce a per-employee quota. Defaults to false.
+          default: false
+      required:
+        - name
+        - payableType
+
+    EmployeeAttendanceQuota:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        employeeID:
+          type: integer
+          format: int64
+        attendanceType:
+          $ref: '#/components/schemas/AttendanceType'
+        remainingQuota:
+          type: integer
+          description: Number of remaining uses of this attendance type for the employee
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - employeeID
+        - attendanceType
+        - remainingQuota
+        - createdAt
+        - updatedAt
+
+    SetEmployeeAttendanceQuotaRequest:
+      type: object
+      properties:
+        remainingQuota:
+          type: integer
+          minimum: 0
+          description: The number of quota units to allocate to the employee for this attendance type
+      required:
+        - remainingQuota
+
+    AttendanceTypeQuotaPage:
+      type: object
+      description: Groups employee quota allocations by attendance type
+      properties:
+        attendanceType:
+          $ref: '#/components/schemas/AttendanceType'
+        quotas:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmployeeAttendanceQuota'
+      required:
+        - attendanceType
+        - quotas
+
+    QuotaAuditLog:
+      type: object
+      description: Records a change to an employee's attendance quota
+      properties:
+        id:
+          type: integer
+          format: int64
+        employeeID:
+          type: integer
+          format: int64
+        attendanceType:
+          $ref: '#/components/schemas/AttendanceType'
+        previousQuota:
+          type: integer
+          description: The quota value before the change
+        newQuota:
+          type: integer
+          description: The quota value after the change
+        reason:
+          type: string
+          enum: [manual_set, attendance_deduction, attendance_restoration]
+          description: |
+            Why the quota changed:
+            - `manual_set`: Admin explicitly set the quota value
+            - `attendance_deduction`: Quota decremented when attendance was marked
+            - `attendance_restoration`: Quota restored when attendance type was changed
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - employeeID
+        - attendanceType
+        - previousQuota
+        - newQuota
+        - reason
+        - createdAt
+
+    UpsertAttendanceRequest:
+      type: object
+      properties:
+        attendanceTypeID:
+          type: integer
+          format: int64
+      required:
+        - attendanceTypeID
+
+    Salary:
+      type: object
+      properties:
+        components:
+          type: array
+          items:
+            $ref: '#/components/schemas/Component'
+        total:
+          type: string
+          description: Total salary (decimal as string)
+          example: "5000000.00"
+        totalWithoutDebt:
+          type: string
+          description: Total salary excluding debt components (decimal as string)
+          example: "5000000.00"
+        extraInfos:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExtraInfo'
+      required:
+        - components
+        - total
+        - totalWithoutDebt
+        - extraInfos
+
+    Component:
+      type: object
+      properties:
+        description:
+          type: string
+        amount:
+          type: string
+          description: Decimal value as string
+          example: "1000000.00"
+        multiplier:
+          type: string
+          description: Decimal value as string
+          example: "1.0"
+        total:
+          type: string
+          description: Computed total (amount * multiplier) as string
+          example: "1000000.00"
+      required:
+        - description
+        - amount
+        - multiplier
+        - total
+
+    StaticComponent:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        employeeID:
+          type: integer
+          format: int64
+        description:
+          type: string
+        amount:
+          type: string
+          description: Decimal value as string
+          example: "1000000.00"
+        multiplier:
+          type: string
+          description: Decimal value as string
+          example: "1.0"
+        total:
+          type: string
+          description: Computed total (amount * multiplier) as string
+          example: "1000000.00"
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - employeeID
+        - description
+        - amount
+        - multiplier
+        - total
+        - createdAt
+
+    CreateStaticComponentRequest:
+      type: object
+      properties:
+        description:
+          type: string
+        amount:
+          type: string
+          description: Decimal value as string
+          example: "1000000.00"
+        multiplier:
+          type: string
+          description: Decimal value as string
+          example: "1.0"
+      required:
+        - description
+        - amount
+        - multiplier
+
+    AdditionalComponent:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        employeeID:
+          type: integer
+          format: int64
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2024-12'
+        description:
+          type: string
+        amount:
+          type: string
+          description: Decimal value as string
+          example: "500000.00"
+        multiplier:
+          type: string
+          description: Decimal value as string
+          example: "1.0"
+        total:
+          type: string
+          description: Computed total (amount * multiplier) as string
+          example: "500000.00"
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - employeeID
+        - month
+        - description
+        - amount
+        - multiplier
+        - total
+        - createdAt
+
+    CreateAdditionalComponentRequest:
+      type: object
+      properties:
+        description:
+          type: string
+        amount:
+          type: string
+          description: Decimal value as string
+          example: "500000.00"
+        multiplier:
+          type: string
+          description: Decimal value as string
+          example: "1.0"
+      required:
+        - description
+        - amount
+        - multiplier
+
+    BulkCreateAdditionalComponentRequest:
+      type: object
+      properties:
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2024-12'
+        employeeIDs:
+          type: array
+          items:
+            type: integer
+            format: int64
+          minItems: 1
+          description: List of employee IDs to create components for (all must exist or the operation fails)
+        component:
+          type: object
+          properties:
+            description:
+              type: string
+            amount:
+              type: string
+              description: Decimal value as string
+              example: "500000.00"
+            multiplier:
+              type: string
+              description: Decimal value as string
+              example: "1.0"
+          required:
+            - description
+            - amount
+            - multiplier
+      required:
+        - month
+        - employeeIDs
+        - component
+
+    ExtraInfo:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        employeeID:
+          type: integer
+          format: int64
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2024-12'
+        title:
+          type: string
+        description:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - employeeID
+        - month
+        - title
+        - description
+        - createdAt
+
+    CreateExtraInfoRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+      required:
+        - title
+        - description
+
+    Snapshot:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        employeeID:
+          type: integer
+          format: int64
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2024-12'
+        salary:
+          $ref: '#/components/schemas/Salary'
+        createdAt:
+          type: string
+          format: date-time
+        journalStatus:
+          $ref: '#/components/schemas/JournalStatus'
+      required:
+        - id
+        - employeeID
+        - month
+        - salary
+        - createdAt
+        - journalStatus
+
+    JournalStatus:
+      type: string
+      enum: [none, posted, partial]
+      description: |
+        Whether the snapshot is posted to the Vmedis journal: `none` (nothing
+        posted or being posted), `posted` (every recorded entry posted) or
+        `partial` (some posted or being posted, some failed or with an
+        unknown outcome).
+
+    PostSnapshotJournalRequest:
+      type: object
+      properties:
+        debtComponentIndexes:
+          type: array
+          description: Indexes in `salary.components` of the utang components to post repayments for.
+          items:
+            type: integer
+
+    SnapshotJournal:
+      type: object
+      required: [snapshotID, status, journalDate, snapshotCreatedAt, canPost, lines]
+      properties:
+        snapshotID:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/JournalStatus'
+        postedBy:
+          type: [string, 'null']
+          description: Email of the admin who posted it.
+        postedByName:
+          type: [string, 'null']
+        postedAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the first entry was posted.
+        journalDate:
+          type: string
+          format: date
+          description: The last day of the snapshot's month; every entry's date.
+        snapshotCreatedAt:
+          type: string
+          format: date-time
+        canPost:
+          type: boolean
+          description: Whether a POST would send anything.
+        blockedReason:
+          type: [string, 'null']
+        otherPostedSnapshotID:
+          type: [integer, 'null']
+          format: int64
+          description: Another snapshot of the employee's month that is posted, which blocks this one.
+        lines:
+          type: array
+          description: The salary line first, then the utang lines in component order.
+          items:
+            $ref: '#/components/schemas/SnapshotJournalLine'
+
+    SnapshotJournalLine:
+      type: object
+      required: [kind, description, creditAccount, debitAccount, amount, postable]
+      properties:
+        kind:
+          type: string
+          enum: [salary, debt]
+        componentIndex:
+          type: [integer, 'null']
+        componentDescription:
+          type: [string, 'null']
+        description:
+          type: string
+          description: The keterangan in Vmedis.
+          example: 'Gaji Budi Oktober 2026 (Snapshot #42, diposting oleh Ani)'
+        creditAccount:
+          type: string
+          example: '111004'
+        debitAccount:
+          type: string
+          example: '610002'
+        amount:
+          type: string
+          example: '3200000'
+        postable:
+          type: boolean
+        warning:
+          type: [string, 'null']
+        entry:
+          description: The recorded entry; null when the line wasn't posted.
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [pending, posted, failed]
+                  description: '`pending` with an `error` is an entry whose outcome is unknown.'
+                voucherNo:
+                  type: [string, 'null']
+                  description: The Vmedis No. Bukti.
+                error:
+                  type: [string, 'null']
+                postedAt:
+                  type: [string, 'null']
+                  format: date-time
+
+    CreateSnapshotRequest:
+      type: object
+      properties:
+        employeeID:
+          type: integer
+          format: int64
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2024-12'
+      required:
+        - employeeID
+        - month
+
+    BIFASTPreview:
+      type: object
+      required: [month, valueDate, debitAccountNo, duplicates, rows]
+      properties:
+        month:
+          type: string
+          example: '2026-10'
+        valueDate:
+          type: string
+          format: date
+          description: Today in Asia/Jakarta, the date the transfers are made.
+        debitAccountNo:
+          type: string
+          description: The OCBC account the salaries are paid from.
+        duplicates:
+          type: array
+          items:
+            type: object
+            required: [employeeID, employeeName, count]
+            properties:
+              employeeID:
+                type: integer
+                format: int64
+              employeeName:
+                type: string
+              count:
+                type: integer
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/BIFASTRow'
+
+    BIFASTRow:
+      type: object
+      required: [employeeID, snapshotID, employeeName, amount, bankBIC, bankName, accountNumber, accountName, eligible, reason]
+      properties:
+        employeeID:
+          type: integer
+          format: int64
+        snapshotID:
+          type: integer
+          format: int64
+        employeeName:
+          type: string
+        amount:
+          type: string
+          description: The snapshot's `salary.total`, whole rupiah.
+          example: '2500000'
+        bankBIC:
+          type: string
+          description: Empty when the employee has no bank account.
+        bankName:
+          type: string
+          description: The participant name; empty when there is no account or the BIC is no longer a participant.
+        accountNumber:
+          type: string
+        accountName:
+          type: string
+        eligible:
+          type: boolean
+        reason:
+          type: [string, 'null']
+          enum: [missing_bank_account, non_positive_total, bank_not_participant, null]
+
+    RenderBIFASTRequest:
+      type: object
+      required: [month, employeeIDs]
+      properties:
+        month:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2026-10'
+        employeeIDs:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            format: int64
+
+    BIFASTSelectionError:
+      type: object
+      required: [message, employees]
+      properties:
+        message:
+          type: string
+        employees:
+          type: array
+          items:
+            type: object
+            required: [employeeID, reason]
+            properties:
+              employeeID:
+                type: integer
+                format: int64
+              reason:
+                type: string
+                enum: [no_snapshot, missing_bank_account, non_positive_total, bank_not_participant]
+
+    BankAccount:
+      type: object
+      required: [employeeID, bankBIC, bankName, accountNumber, accountName, createdAt, updatedAt]
+      properties:
+        employeeID:
+          type: integer
+          format: int64
+        bankBIC:
+          type: string
+          example: CENAIDJA
+        bankName:
+          type: string
+          description: The participant name; empty when the BIC is no longer a participant.
+        accountNumber:
+          type: string
+        accountName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PutBankAccountRequest:
+      type: object
+      required: [bankBIC, accountNumber, accountName]
+      properties:
+        bankBIC:
+          type: string
+          example: CENAIDJA
+        accountNumber:
+          type: string
+          pattern: '^[0-9]{1,19}$'
+        accountName:
+          type: string
+          maxLength: 100
+
+    BIFASTParticipant:
+      type: object
+      required: [bic, name]
+      properties:
+        bic:
+          type: string
+          example: BSMDIDJA
+        name:
+          type: string
+          example: BANK SYARIAH INDONESIA

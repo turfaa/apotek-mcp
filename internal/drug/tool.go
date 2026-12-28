@@ -3,11 +3,11 @@ package drug
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -73,46 +73,186 @@ func searchDrugs(ctx context.Context, v *vmedis.Client, caller mcpserver.Caller,
 	}
 
 	var resp searchDrugsResult
-	if err := v.Get(ctx, caller, "/v1/drugs", q, &resp); err != nil {
+	if _, err := v.Get(ctx, caller, "/v1/drugs", q, &resp); err != nil {
 		return searchDrugsResult{}, err
 	}
 	if resp.Drugs == nil {
-		resp.Drugs = []drug{}
+		resp.Drugs = []vmedis.Drug{}
 	}
 	resp.Note = "Only drugs Vmedis still lists (recently synced) are searched. Stock is as of the last sync from Vmedis."
-	fitPage(&resp, mcpserver.MaxResultChars-2_000)
+	var shortened bool
+	resp.Drugs, resp.Page, resp.PageSize, shortened = mcpserver.FitPage(resp.Drugs, resp.Page, resp.PageSize, mcpserver.ListBudget)
+	if shortened {
+		resp.Note += fmt.Sprintf(" The page was shortened to %d drugs to fit; continue with pageSize %d.", resp.PageSize, resp.PageSize)
+	}
 	if int64(resp.Page)*int64(resp.PageSize) < resp.Total {
 		resp.NextPage = resp.Page + 1
 	}
 	return resp, nil
 }
 
-// fitPage shrinks a page whose drugs don't fit in budget characters (FR-14:
-// up to 200 rows, but no result over 60,000 characters). It keeps the first n
-// drugs and reports the page and pageSize that start at the same drug, so
-// nextPage still leads to the drug after the last one shown. n divides the
-// page's offset, which keeps that exact.
-func fitPage(resp *searchDrugsResult, budget int) {
-	size, fit := 0, 0
-	for _, d := range resp.Drugs {
-		b, _ := json.Marshal(d)
-		if size+len(b)+1 > budget {
-			break
-		}
-		size += len(b) + 1
-		fit++
+func ptr[T any](v T) *T { return &v }
+
+var (
+	lastSalesColumns = vmedis.Columns{
+		{Header: "Tanggal Penjualan", Key: "soldAt"},
+		{Header: "Nomor Faktur", Key: "invoiceNumber"},
+		{Header: "Jumlah", Key: "quantity"},
+		{Header: "Harga Satuan", Key: "unitPrice"},
+		{Header: "Total", Key: "total"},
+		{Header: "Kategori Harga", Key: "priceCategory"},
 	}
-	if fit >= len(resp.Drugs) {
-		return
+	lastPurchasesColumns = vmedis.Columns{
+		{Header: "Tanggal Diinput", Key: "enteredAt"},
+		{Header: "Nomor Faktur", Key: "invoiceNumber"},
+		{Header: "Tanggal Faktur", Key: "invoiceDate"},
+		{Header: "Jumlah", Key: "quantity"},
+		{Header: "Harga Satuan", Key: "unitPrice"},
+		{Header: "Supplier", Key: "supplier"},
 	}
-	offset := (resp.Page - 1) * resp.PageSize
-	n := max(fit, 1)
-	for n > 1 && offset%n != 0 {
-		n--
-	}
-	resp.Drugs = resp.Drugs[:n]
-	resp.Page, resp.PageSize = offset/n+1, n
-	resp.Note += fmt.Sprintf(" The page was shortened to %d drugs to fit; continue with pageSize %d.", n, n)
+)
+
+// GetDrugHistory is get_drug_history: a drug's last sales and purchases.
+func GetDrugHistory(v *vmedis.Client) mcpserver.Tool {
+	return mcpserver.ReadTool[DrugHistoryInput]{
+		Name:  "get_drug_history",
+		Title: "Riwayat obat",
+		Description: "A drug's most recent sales and purchases (pembelian), newest first: when, invoice number, quantity, unit price, " +
+			"and the price category of a sale or the supplier of a purchase. Use it for \"who did we buy this from, and at what price?\". " +
+			"Needs the exact Vmedis code: find it with search_drugs.",
+		Handle: func(ctx context.Context, caller mcpserver.Caller, in DrugHistoryInput) (any, error) {
+			return drugHistory(ctx, v, caller, in)
+		},
+	}.Tool()
 }
 
-func ptr[T any](v T) *T { return &v }
+func drugHistory(ctx context.Context, v *vmedis.Client, caller mcpserver.Caller, in DrugHistoryInput) (drugHistoryResult, error) {
+	code := strings.TrimSpace(in.Code)
+	if code == "" {
+		return drugHistoryResult{}, mcpserver.UserError{Message: "code is required: find the drug's Vmedis code with search_drugs."}
+	}
+	kind := in.Kind
+	if kind == "" {
+		kind = "both"
+	}
+	if kind != "sales" && kind != "purchases" && kind != "both" {
+		return drugHistoryResult{}, mcpserver.UserError{Message: `kind must be "sales", "purchases" or "both".`}
+	}
+	limit := in.Limit
+	if limit == 0 {
+		limit = 10
+	}
+	if limit < 1 || limit > 50 {
+		return drugHistoryResult{}, mcpserver.UserError{Message: "limit must be 1 to 50."}
+	}
+	q := url.Values{"limit": {strconv.Itoa(limit)}}
+	res := drugHistoryResult{Code: code, Note: "From the last sync from Vmedis (see get_sync_status). An unknown code gives empty lists."}
+	if kind != "purchases" {
+		var t vmedis.Table
+		if _, err := v.Get(ctx, caller, "/v2/sales/drugs/"+url.PathEscape(code)+"/last", q, &t); err != nil {
+			return drugHistoryResult{}, err
+		}
+		rows, err := t.Records(lastSalesColumns, "", false)
+		if err != nil {
+			return drugHistoryResult{}, err
+		}
+		res.Sales = rows
+	}
+	if kind != "sales" {
+		var t vmedis.Table
+		if _, err := v.Get(ctx, caller, "/v2/procurements/drugs/"+url.PathEscape(code)+"/last", q, &t); err != nil {
+			return drugHistoryResult{}, err
+		}
+		rows, err := t.Records(lastPurchasesColumns, "", false)
+		if err != nil {
+			return drugHistoryResult{}, err
+		}
+		res.Purchases = rows
+	}
+	return res, nil
+}
+
+// GetStockOpnames is get_stock_opnames.
+func GetStockOpnames(v *vmedis.Client) mcpserver.Tool {
+	return mcpserver.ReadTool[StockOpnamesInput]{
+		Name:  "get_stock_opnames",
+		Title: "Stok opname",
+		Description: "Stock counts (stok opname) over a period, up to 92 days (default today): Vmedis' quantity, the counted quantity, " +
+			"and the difference in quantity, at cost (hppDifference) and at selling price (salePriceDifference). " +
+			"view picks the shape: lines (every batch), by_drug (per drug and day) or summary (per drug over the period). " +
+			"view to_count lists the drugs to count next, as the dashboard's Stok Opname page does.",
+		Handle: func(ctx context.Context, caller mcpserver.Caller, in StockOpnamesInput) (any, error) {
+			return stockOpnames(ctx, v, caller, in, time.Now())
+		},
+	}.Tool()
+}
+
+func stockOpnames(ctx context.Context, v *vmedis.Client, caller mcpserver.Caller, in StockOpnamesInput, now time.Time) (any, error) {
+	page, pageSize, err := in.PageInput.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	view := in.View
+	if view == "" {
+		view = "lines"
+	}
+	const note = "From the last sync from Vmedis (see get_sync_status)."
+	if view == "to_count" {
+		mode := in.Mode
+		if mode == "" {
+			mode = "sales-based"
+		}
+		if mode != "sales-based" && mode != "conservative" {
+			return nil, mcpserver.UserError{Message: `mode must be "sales-based" or "conservative".`}
+		}
+		day, err := mcpserver.PeriodInput{From: in.Date}.Resolve(now, 1, 1)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Drugs []vmedis.Drug `json:"drugs"`
+		}
+		if _, err := v.Get(ctx, caller, "/v1/drugs/to-stock-opname", url.Values{"mode": {mode}, "date": {day.From}}, &resp); err != nil {
+			return nil, err
+		}
+		briefs := make([]vmedis.DrugBrief, len(resp.Drugs))
+		for i, d := range resp.Drugs {
+			briefs[i] = d.Brief()
+		}
+		r := stockOpnamesResult[vmedis.DrugBrief]{View: view, List: mcpserver.PageOf(briefs, page, pageSize), Date: day.From, Note: note}
+		r.Note = strings.TrimSpace(r.Note + " " + r.List.Fit(mcpserver.ListBudget))
+		return r, nil
+	}
+
+	period, err := in.PeriodInput.Resolve(now, 1, 92)
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{"from": {period.From}, "until": {period.Until}}
+	switch view {
+	case "lines":
+		var resp struct {
+			StockOpnames []stockOpname `json:"stockOpnames"`
+		}
+		if _, err := v.Get(ctx, caller, "/v1/stock-opnames", q, &resp); err != nil {
+			return nil, err
+		}
+		r := stockOpnamesResult[stockOpname]{View: view, List: mcpserver.PageOf(resp.StockOpnames, page, pageSize), Period: &period, Note: note}
+		r.Note = strings.TrimSpace(r.Note + " " + r.List.Fit(mcpserver.ListBudget))
+		return r, nil
+	case "by_drug", "summary":
+		path, key := "/v1/stock-opnames/compacted", "stockOpnames"
+		if view == "summary" {
+			path, key = "/v1/stock-opnames/summaries", "summaries"
+		}
+		var resp map[string][]compactedOpname
+		if _, err := v.Get(ctx, caller, path, q, &resp); err != nil {
+			return nil, err
+		}
+		r := stockOpnamesResult[compactedOpname]{View: view, List: mcpserver.PageOf(resp[key], page, pageSize), Period: &period, Note: note}
+		r.Note = strings.TrimSpace(r.Note + " " + r.List.Fit(mcpserver.ListBudget))
+		return r, nil
+	default:
+		return nil, mcpserver.UserError{Message: `view must be "lines", "by_drug", "summary" or "to_count".`}
+	}
+}

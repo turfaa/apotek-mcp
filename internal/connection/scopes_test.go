@@ -17,6 +17,15 @@ func TestGrantedScopesCappedByRequest(t *testing.T) {
 		{"apotek.read apotek.write", "apotek.write", "apotek.read apotek.write"},
 		{"apotek.read", "apotek.write", "apotek.read"},
 		{"apotek.read apotek.write", "", "apotek.read apotek.write"},
+		// Payroll only when asked for by name, and always with read.
+		{"apotek.read apotek.payroll", "apotek.read apotek.write apotek.payroll offline_access", "apotek.read apotek.payroll offline_access"},
+		{"apotek.read apotek.write apotek.payroll", "apotek.read apotek.write apotek.payroll", "apotek.read apotek.write apotek.payroll"},
+		{"apotek.read apotek.payroll", "apotek.read apotek.write offline_access", "apotek.read offline_access"},
+		{"apotek.read apotek.payroll", "", "apotek.read"},
+		{"apotek.payroll", "apotek.payroll", ""},
+		{"apotek.read apotek.payroll", "apotek.payroll", "apotek.read apotek.payroll"},
+		// The admin's choice can't add scopes that don't exist.
+		{"apotek.read openid", "apotek.read openid", "apotek.read"},
 	} {
 		if got := GrantedScopes(tc.chosen, tc.requested); got != tc.want {
 			t.Errorf("GrantedScopes(%q, %q) = %q, want %q", tc.chosen, tc.requested, got, tc.want)

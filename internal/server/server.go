@@ -19,11 +19,62 @@ import (
 	"github.com/turfaa/apotek-mcp/internal/auth"
 	"github.com/turfaa/apotek-mcp/internal/config"
 	"github.com/turfaa/apotek-mcp/internal/connection"
+	"github.com/turfaa/apotek-mcp/internal/debt"
 	"github.com/turfaa/apotek-mcp/internal/drug"
+	"github.com/turfaa/apotek-mcp/internal/employee"
+	"github.com/turfaa/apotek-mcp/internal/hris"
+	"github.com/turfaa/apotek-mcp/internal/journal"
 	"github.com/turfaa/apotek-mcp/internal/mcpserver"
 	"github.com/turfaa/apotek-mcp/internal/oauth"
+	"github.com/turfaa/apotek-mcp/internal/procurement"
+	"github.com/turfaa/apotek-mcp/internal/salary"
+	"github.com/turfaa/apotek-mcp/internal/sale"
+	"github.com/turfaa/apotek-mcp/internal/system"
 	"github.com/turfaa/apotek-mcp/internal/vmedis"
 )
+
+// Tools are every tool the server offers. A connection sees only those its
+// scopes allow.
+func Tools(cfg config.Config) []mcpserver.Tool {
+	v := vmedis.NewClient(cfg.VmedisProxyURL)
+	h := hris.NewClient(cfg.HRISProxyURL)
+	return []mcpserver.Tool{
+		// Stock and prices.
+		drug.SearchDrugs(v),
+		drug.GetDrugHistory(v),
+		drug.GetStockOpnames(v),
+		// Sales and shifts.
+		sale.GetSalesStatistics(v),
+		sale.GetSoldDrugs(v),
+		sale.FindSalesInvoices(v),
+		sale.GetShifts(v),
+		// Purchasing.
+		procurement.GetReorderRecommendations(v),
+		procurement.FindPurchaseOrders(v, cfg.DashboardURL),
+		procurement.FindPurchaseInvoices(v),
+		procurement.GetSuppliers(v),
+		procurement.GetInvoiceCalculators(v),
+		procurement.FindRejectedDrugs(v),
+		// Debts and bank.
+		debt.GetSupplierDebts(v),
+		debt.GetPaymentFiles(v),
+		debt.GetBankAccounts(v, h),
+		// Employees.
+		employee.GetEmployees(h),
+		employee.GetAttendance(h),
+		employee.GetWorkLogs(h),
+		employee.GetEDSales(h),
+		// Salary.
+		salary.GetSalary(h),
+		salary.GetSalarySnapshots(h, cfg.DashboardURL),
+		// Accounting, live from Vmedis.
+		journal.SearchJournals(v, cfg.JournalsNeedPayroll),
+		journal.GetJournal(v, cfg.JournalsNeedPayroll),
+		// System.
+		system.GetSyncStatus(v),
+		system.GetVmedisTokens(v),
+	}
+}
 
 // resourceMetadataPath is the protected resource metadata of /mcp (RFC 9728:
 // the well-known prefix followed by the resource's path).
@@ -48,10 +99,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, rc auth.Checker, transport http.
 		return Handlers{}, err
 	}
 
-	vmedisClient := vmedis.NewClient(cfg.VmedisProxyURL)
-	mcp := mcpserver.New(cfg.MCPURL(), conns, activity.NewDatabase(pool), rc, []mcpserver.Tool{
-		drug.SearchDrugs(vmedisClient),
-	})
+	mcp := mcpserver.New(cfg.MCPURL(), conns, activity.NewDatabase(pool), rc, Tools(cfg)).WithPayroll(cfg.PayrollTools)
 
 	health := healthHandler(pool)
 

@@ -49,15 +49,18 @@ func (h *Handler) Routes() http.Handler {
 }
 
 type connectRequest struct {
-	ID              string     `json:"id"`
-	Client          client     `json:"client"`
-	RedirectURI     string     `json:"redirectUri"`
-	RedirectHost    string     `json:"redirectHost"`
-	LocalRedirect   bool       `json:"localRedirect"`
-	RequestedScopes []string   `json:"requestedScopes"`
-	Account         auth.Admin `json:"account"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	ExpiresAt       time.Time  `json:"expiresAt"`
+	ID              string   `json:"id"`
+	Client          client   `json:"client"`
+	RedirectURI     string   `json:"redirectUri"`
+	RedirectHost    string   `json:"redirectHost"`
+	LocalRedirect   bool     `json:"localRedirect"`
+	RequestedScopes []string `json:"requestedScopes"`
+	// PayrollOffered: the connect page offers "Sertakan gaji, jurnal, dan
+	// rekening bank" (the client asked for apotek.payroll).
+	PayrollOffered bool       `json:"payrollOffered"`
+	Account        auth.Admin `json:"account"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	ExpiresAt      time.Time  `json:"expiresAt"`
 }
 
 type client struct {
@@ -88,6 +91,7 @@ func (h *Handler) getConnect(w http.ResponseWriter, r *http.Request, a auth.Admi
 		Client:          client{ID: req.ClientID, Name: ClientName(c), Host: clientURL.Host},
 		RedirectURI:     req.RedirectURI,
 		RequestedScopes: strings.Fields(req.RequestedScopes),
+		PayrollOffered:  PayrollOffered(req.RequestedScopes),
 		Account:         a,
 		CreatedAt:       req.CreatedAt,
 		ExpiresAt:       req.ExpiresAt,
@@ -105,6 +109,8 @@ type decision struct {
 	Decision string `json:"decision"`
 	// read ("Baca saja") or read_write ("Baca dan ubah").
 	Access string `json:"access"`
+	// Payroll: "Sertakan gaji, jurnal, dan rekening bank" was ticked.
+	Payroll bool `json:"payroll"`
 }
 
 func (h *Handler) postConnect(w http.ResponseWriter, r *http.Request, a auth.Admin) {
@@ -138,8 +144,20 @@ func (h *Handler) postConnect(w http.ResponseWriter, r *http.Request, a auth.Adm
 		return
 	}
 
-	if _, ok := h.loadRequest(w, r); !ok {
+	req, ok := h.loadRequest(w, r)
+	if !ok {
 		return
+	}
+	if body.Payroll {
+		// Never more than the client asked for: GrantedScopes would drop it
+		// anyway, but the admin must not believe it was granted.
+		if !PayrollOffered(req.RequestedScopes) {
+			httpjson.WriteError(w, http.StatusBadRequest, "bad_request", "This assistant didn't ask for salary, journal and bank data.")
+			return
+		}
+		if d.Decision == DecisionApproved {
+			d.GrantedScopes += " " + ScopePayroll
+		}
 	}
 	id := r.PathValue("id")
 

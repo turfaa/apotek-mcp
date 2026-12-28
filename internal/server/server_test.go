@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 	"github.com/turfaa/apotek-mcp/internal/auth"
 	"github.com/turfaa/apotek-mcp/internal/config"
 	"github.com/turfaa/apotek-mcp/internal/database"
+	"github.com/turfaa/apotek-mcp/internal/fakebackend"
 	"github.com/turfaa/apotek-mcp/internal/oauth"
 	"github.com/turfaa/apotek-mcp/internal/server"
 )
@@ -59,16 +61,22 @@ type env struct {
 	t        *testing.T
 	public   *httptest.Server
 	internal *httptest.Server
-	vmedis   *httptest.Server
+	fake     *fakebackend.Server
 	mcpURL   string
 
-	mu        sync.Mutex
-	roles     map[string]string
-	drugCalls []http.Header
-	fetched   atomic.Int32
+	mu      sync.Mutex
+	roles   map[string]string
+	fetched atomic.Int32
 }
 
 func setup(t *testing.T) *env {
+	t.Helper()
+	return setupWith(t, nil)
+}
+
+// setupWith lets a test change the configuration, e.g. switch payroll data
+// on.
+func setupWith(t *testing.T, configure func(*config.Config)) *env {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -88,32 +96,11 @@ func setup(t *testing.T) *env {
 	}
 	t.Cleanup(pool.Close)
 
-	e.vmedis = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/users/login":
-			var body struct{ Email string }
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			e.mu.Lock()
-			role := e.roles[body.Email]
-			e.mu.Unlock()
-			if role == "" {
-				role = "guest"
-			}
-			if role == "ERR" {
-				http.Error(w, "down", http.StatusInternalServerError)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"email": body.Email, "role": role})
-		case "/api/v1/drugs":
-			e.mu.Lock()
-			e.drugCalls = append(e.drugCalls, r.Header.Clone())
-			e.mu.Unlock()
-			fmt.Fprint(w, `{"drugs":[{"vmedisCode":"OB1","name":"Paracetamol 500","kfaCode":"93001","manufacturer":"Contoh Farma","stocks":["3 TABLET","1 STRIP"],"minimumStock":"10 TABLET","units":[{"unit":"TABLET","parentUnit":"STRIP","conversionToParentUnit":10,"unitOrder":1,"priceOne":500,"priceTwo":450,"priceThree":550},{"unit":"STRIP","unitOrder":2,"priceOne":5000,"priceTwo":4500,"priceThree":5500}]}],"total":1,"page":1,"pageSize":50}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(e.vmedis.Close)
+	e.fake = fakebackend.New(t, func(email string) string {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return e.roles[email]
+	})
 
 	transport := roundTrip(func(r *http.Request) (*http.Response, error) {
 		e.fetched.Add(1)
@@ -131,7 +118,11 @@ func setup(t *testing.T) *env {
 		PublicURL:      publicURL,
 		DashboardURL:   "https://dashboard.example",
 		InternalSecret: secret,
-		VmedisProxyURL: e.vmedis.URL + "/api",
+		VmedisProxyURL: e.fake.Vmedis.URL + "/api",
+		HRISProxyURL:   e.fake.HRIS.URL + "/api",
+	}
+	if configure != nil {
+		configure(&cfg)
 	}
 	e.mcpURL = cfg.MCPURL()
 
@@ -400,6 +391,10 @@ func TestConnectAndSearch(t *testing.T) {
 	if strings.Contains(fmt.Sprint(meta["scopes_supported"]), "openid") {
 		t.Errorf("scopes_supported advertises openid: %v", meta["scopes_supported"])
 	}
+	// Clients ask for what is advertised: claude.ai asks for every scope.
+	if !strings.Contains(fmt.Sprint(meta["scopes_supported"]), "apotek.payroll") {
+		t.Errorf("scopes_supported doesn't list apotek.payroll: %v", meta["scopes_supported"])
+	}
 	if fmt.Sprint(meta["code_challenge_methods_supported"]) != "[S256]" {
 		t.Errorf("code_challenge_methods_supported = %v", meta["code_challenge_methods_supported"])
 	}
@@ -426,6 +421,9 @@ func TestConnectAndSearch(t *testing.T) {
 	resp.Body.Close()
 	if prm["resource"] != e.mcpURL || fmt.Sprint(prm["authorization_servers"]) != "["+e.public.URL+"]" {
 		t.Fatalf("protected resource metadata: %v", prm)
+	}
+	if !strings.Contains(fmt.Sprint(prm["scopes_supported"]), "apotek.payroll") {
+		t.Errorf("protected resource metadata doesn't list apotek.payroll: %v", prm["scopes_supported"])
 	}
 
 	// The connect page sees who's connecting and where codes go.
@@ -498,13 +496,18 @@ func TestConnectAndSearch(t *testing.T) {
 	text, isErr := toolText(t, e.callSearch(tok["access_token"].(string)))
 	// Stocks are strings in vmedis-proxy-api's OpenAPI spec ("10 TABLET");
 	// the fake above follows it, and they reach the assistant unchanged.
+	// X-Name is encoded as encodeURIComponent does: apotek-hris decodes it
+	// with url.PathUnescape, which would keep a "+" as is.
 	if isErr || !strings.Contains(text, "Paracetamol 500") || !strings.Contains(text, `"minimumStock":"10 TABLET"`) || !strings.Contains(text, `"3 TABLET"`) {
 		t.Fatalf("search_drugs: %s", text)
 	}
-	e.mu.Lock()
-	last := e.drugCalls[len(e.drugCalls)-1]
-	e.mu.Unlock()
-	if last.Get("X-Email") != adminEmail || last.Get("X-Name") != "Admin+Satu" {
+	var last http.Header
+	for _, r := range e.fake.Requests() {
+		if r.Operation == "GET /api/v1/drugs" {
+			last = r.Header
+		}
+	}
+	if last.Get("X-Email") != adminEmail || last.Get("X-Name") != "Admin%20Satu" {
 		t.Fatalf("search_drugs ran as %q %q", last.Get("X-Email"), last.Get("X-Name"))
 	}
 }
@@ -950,4 +953,259 @@ func TestRefusals(t *testing.T) {
 			t.Fatal("a JWT without an ID was accepted")
 		}
 	})
+}
+
+// toolCases calls every tool in each of its modes. TestPayrollNeverLeaks
+// fails if a tool has no case, so a new tool can't skip it.
+var toolCases = map[string][]map[string]any{
+	"search_drugs":     {{"query": "para"}},
+	"get_drug_history": {{"code": "OB1"}},
+	"get_stock_opnames": {
+		{}, {"view": "by_drug", "from": "2026-12-01", "until": "2026-12-07"}, {"view": "summary", "from": "2026-12-01", "until": "2026-12-07"},
+		{"view": "to_count", "mode": "conservative", "date": "2026-12-01"},
+	},
+	"get_sales_statistics":        {{"intraday": true, "from": "2026-12-01", "until": "2026-12-07"}},
+	"get_sold_drugs":              {{}},
+	"find_sales_invoices":         {{"query": "FJ", "payment": []string{"Tunai"}}, {"invoiceNumber": "FJ-0001"}},
+	"get_shifts":                  {{}},
+	"get_reorder_recommendations": {{"query": "para"}},
+	"find_purchase_orders":        {{"from": "2026-12-01", "until": "2026-12-28", "status": "active", "supplierId": 21}, {"id": 11}},
+	"find_purchase_invoices":      {{"supplier": []string{"PBF Contoh"}}, {"invoiceNumber": "FB-0001"}},
+	"get_suppliers":               {{"query": "pbf"}, {"view": "purchase_totals", "from": "2026-12-01", "until": "2026-12-28"}},
+	"get_invoice_calculators":     {{"supplier": "contoh"}},
+	"find_rejected_drugs":         {{"resolutions": []string{"UNRESOLVED"}, "from": "2026-12-01", "until": "2026-12-28"}, {"id": 41}},
+	"get_supplier_debts":          {{}},
+	"get_payment_files":           {{"from": "2026-12-01", "until": "2026-12-28"}, {"id": 71}},
+	"get_bank_accounts":           {{}},
+	"get_employees":               {{"includeInactive": true}},
+	"get_attendance": {
+		{}, {"view": "types"}, {"view": "quotas"}, {"view": "quotas", "employeeId": 1},
+		{"view": "quota_changes"}, {"view": "quota_changes", "employeeId": 1},
+	},
+	"get_work_logs":        {{"employeeId": 1}, {"view": "types"}},
+	"get_ed_sales":         {{"month": "2026-12"}, {"view": "candidates", "from": "2026-12-01", "until": "2026-12-07", "discounted": true}},
+	"get_salary":           {{"employeeId": 1, "month": "2026-12"}},
+	"get_salary_snapshots": {{"month": "2026-11"}, {"view": "detail", "id": 7}, {"view": "transfer_preview", "month": "2026-11"}},
+	"search_journals":      {{"query": "gaji", "status": "all", "from": "2026-12-01", "until": "2026-12-28"}},
+	"get_journal":          {{"id": 501}},
+	"get_sync_status":      {{}},
+	"get_vmedis_tokens":    {{}},
+}
+
+var payrollTools = []string{"get_bank_accounts", "get_salary", "get_salary_snapshots", "search_journals", "get_journal"}
+
+// connectWithPayroll connects Claude Code asking for apotek.payroll, with
+// "Sertakan gaji, jurnal, dan rekening bank" ticked.
+func (e *env) connectWithPayroll() string {
+	e.t.Helper()
+	p := newPKCE()
+	id := e.requestID(e.authorize(authorizeOpts{clientID: claudeCode, redirectURI: claudeCodeCB, pkce: p, scope: "apotek.read apotek.payroll offline_access"}))
+	status, got := e.internalDo("GET", "/internal/v1/connect/"+id, adminEmail, nil)
+	if status != http.StatusOK || got["payrollOffered"] != true {
+		e.t.Fatalf("connect request: %d %v, want payroll offered", status, got)
+	}
+	status, out := e.internalDo("POST", "/internal/v1/connect/"+id, adminEmail, map[string]any{"decision": "approve", "access": "read", "payroll": true})
+	if status != http.StatusOK {
+		e.t.Fatalf("approve: %d %v", status, out)
+	}
+	cb := e.followBack(out["redirectTo"].(string))
+	status, tok := e.exchange(claudeCode, claudeCodeCB, cb.Query().Get("code"), p)
+	if status != http.StatusOK || !strings.Contains(fmt.Sprint(tok["scope"]), "apotek.payroll") {
+		e.t.Fatalf("token: %d %v", status, tok)
+	}
+	return tok["access_token"].(string)
+}
+
+func (e *env) listTools(token string) []string {
+	e.t.Helper()
+	r := e.mcp(token, "tools/list", map[string]any{})
+	res, _ := r.body["result"].(map[string]any)
+	var names []string
+	for _, t := range res["tools"].([]any) {
+		names = append(names, t.(map[string]any)["name"].(string))
+	}
+	return names
+}
+
+// A connection without the payroll permission sees no salary, journal or
+// bank data in any tool, and no tool ever returns a patient's name unless
+// asked or a Vmedis session token (FR-17, FR-23). Every tool is called in
+// every mode, against fakes whose payroll fields hold planted values.
+func TestPayrollNeverLeaks(t *testing.T) {
+	for _, sc := range []struct {
+		name         string
+		payrollOn    bool
+		payrollScope bool
+		wantPayroll  bool
+	}{
+		{name: "payroll switched on, connection without it", payrollOn: true},
+		{name: "connection with it, payroll switched off", payrollScope: true},
+		{name: "payroll switched on, connection with it", payrollOn: true, payrollScope: true, wantPayroll: true},
+	} {
+		t.Run(sc.name, func(t *testing.T) {
+			e := setupWith(t, func(c *config.Config) { c.PayrollTools = sc.payrollOn; c.JournalsNeedPayroll = true })
+			var token string
+			if sc.payrollScope {
+				token = e.connectWithPayroll()
+			} else {
+				p := newPKCE()
+				id := e.requestID(e.authorize(authorizeOpts{clientID: claudeCode, redirectURI: claudeCodeCB, pkce: p, scope: "apotek.read apotek.write apotek.payroll offline_access"}))
+				cb := e.approve(id, "read")
+				_, tok := e.exchange(claudeCode, claudeCodeCB, cb.Query().Get("code"), p)
+				token = tok["access_token"].(string)
+			}
+
+			listed := e.listTools(token)
+			for _, name := range listed {
+				if _, ok := toolCases[name]; !ok {
+					t.Errorf("tool %s has no case in toolCases", name)
+				}
+			}
+			for name := range toolCases {
+				payroll := slices.Contains(payrollTools, name)
+				if want := !payroll || sc.wantPayroll; slices.Contains(listed, name) != want {
+					t.Errorf("%s listed: %v, want %v", name, !want, want)
+				}
+			}
+
+			sawPayroll := map[string]bool{}
+			for name, cases := range toolCases {
+				for _, args := range cases {
+					r := e.mcp(token, "tools/call", map[string]any{"name": name, "arguments": args})
+					payroll := slices.Contains(payrollTools, name)
+					if payroll && !sc.wantPayroll {
+						// Not offered, so the call never reaches the tool.
+						if rpcErr, _ := r.body["error"].(map[string]any); r.body["result"] != nil || !strings.Contains(fmt.Sprint(rpcErr["message"]), "unknown tool") {
+							t.Errorf("%s %v: want an unknown tool error, got %v", name, args, r.body)
+						}
+						continue
+					}
+					text, isErr := toolText(t, r)
+					switch {
+					case isErr:
+						t.Errorf("%s %v failed: %s", name, args, text)
+					}
+					if strings.Contains(text, fakebackend.PlantedPayroll) {
+						if !sc.wantPayroll {
+							t.Errorf("%s %v leaked payroll data: %s", name, args, text)
+						}
+						sawPayroll[name] = true
+					}
+					if sc.wantPayroll && strings.Contains(text, "salary, journal and bank data") {
+						t.Errorf("%s %v says payroll fields were left out on a payroll connection: %s", name, args, text)
+					}
+					if strings.Contains(text, fakebackend.PlantedPatient) {
+						t.Errorf("%s %v returned a patient's name without includePatientNames: %s", name, args, text)
+					}
+					if strings.Contains(text, fakebackend.PlantedSecret) {
+						t.Errorf("%s %v returned a secret: %s", name, args, text)
+					}
+				}
+			}
+
+			if !sc.wantPayroll {
+				// Left-out fields are named, with the reason.
+				text, _ := toolText(t, e.mcp(token, "tools/call", map[string]any{"name": "get_suppliers", "arguments": map[string]any{}}))
+				if !strings.Contains(text, `"omitted":[{"fields":["bankAccountNumber"]`) {
+					t.Errorf("get_suppliers doesn't say what it left out: %s", text)
+				}
+				return
+			}
+			// With the permission, the planted values come through: the
+			// fields are decoded, not silently lost.
+			for _, name := range []string{"get_suppliers", "get_supplier_debts", "get_payment_files", "get_bank_accounts", "get_employees", "get_work_logs", "get_ed_sales", "get_salary", "get_salary_snapshots", "search_journals", "get_journal"} {
+				if !sawPayroll[name] {
+					t.Errorf("%s never returned its payroll fields on a payroll connection", name)
+				}
+			}
+			// Patient names, when asked for.
+			for name, args := range map[string]map[string]any{
+				"find_sales_invoices": {"invoiceNumber": "FJ-0001", "includePatientNames": true},
+				"get_work_logs":       {"includePatientNames": true},
+			} {
+				text, isErr := toolText(t, e.mcp(token, "tools/call", map[string]any{"name": name, "arguments": args}))
+				if isErr || !strings.Contains(text, fakebackend.PlantedPatient) {
+					t.Errorf("%s with includePatientNames: %s", name, text)
+				}
+			}
+			// Every endpoint a tool is said to use was called, so each one
+			// went through the spec check.
+			called := map[string]bool{}
+			for _, r := range e.fake.Requests() {
+				called[r.Backend+" "+r.Operation] = true
+			}
+			for tool, eps := range server.ToolEndpoints() {
+				for _, ep := range eps {
+					if !called[ep] {
+						t.Errorf("%s: %s was never called", tool, ep)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The connect page offers the payroll permission only when the assistant
+// asked for it, and granting it anyway is refused.
+func TestPayrollOnlyWhenAsked(t *testing.T) {
+	e := setup(t)
+	p := newPKCE()
+	id := e.requestID(e.authorize(authorizeOpts{clientID: claudeCode, redirectURI: claudeCodeCB, pkce: p}))
+	if status, got := e.internalDo("GET", "/internal/v1/connect/"+id, adminEmail, nil); status != http.StatusOK || got["payrollOffered"] != false {
+		t.Fatalf("connect request: %d %v, want payroll not offered", status, got)
+	}
+	status, out := e.internalDo("POST", "/internal/v1/connect/"+id, adminEmail, map[string]any{"decision": "approve", "access": "read", "payroll": true})
+	if status != http.StatusBadRequest {
+		t.Fatalf("payroll not asked for but granted: %d %v", status, out)
+	}
+	// The request is still open, and can be approved without it.
+	cb := e.approve(id, "read")
+	_, tok := e.exchange(claudeCode, claudeCodeCB, cb.Query().Get("code"), p)
+	if strings.Contains(fmt.Sprint(tok["scope"]), "apotek.payroll") {
+		t.Fatalf("got payroll: %v", tok)
+	}
+}
+
+// With journals_need_payroll off, journals don't need apotek.payroll, but
+// they still hold posted salaries: switching payroll data off hides them.
+func TestJournalsWithoutPayrollScope(t *testing.T) {
+	for _, payrollOn := range []bool{false, true} {
+		e := setupWith(t, func(c *config.Config) { c.PayrollTools = payrollOn; c.JournalsNeedPayroll = false })
+		token, _ := e.connect("read")
+		listed := slices.Contains(e.listTools(token), "search_journals")
+		if listed != payrollOn {
+			t.Errorf("payroll_tools %v: search_journals listed %v", payrollOn, listed)
+		}
+		if payrollOn {
+			text, isErr := toolText(t, e.mcp(token, "tools/call", map[string]any{"name": "get_journal", "arguments": map[string]any{"id": 501}}))
+			if isErr || !strings.Contains(text, "JU-0001") {
+				t.Errorf("get_journal: %s", text)
+			}
+		}
+	}
+}
+
+// A refresh can't add apotek.payroll to a connection that wasn't given it.
+func TestRefreshCantAddPayroll(t *testing.T) {
+	e := setup(t)
+	p := newPKCE()
+	id := e.requestID(e.authorize(authorizeOpts{clientID: claudeCode, redirectURI: claudeCodeCB, pkce: p, scope: "apotek.read apotek.payroll offline_access"}))
+	cb := e.approve(id, "read")
+	_, tok := e.exchange(claudeCode, claudeCodeCB, cb.Query().Get("code"), p)
+	if strings.Contains(fmt.Sprint(tok["scope"]), "apotek.payroll") {
+		t.Fatalf("payroll granted without being ticked: %v", tok)
+	}
+	status, out := e.token(url.Values{
+		"grant_type":    {"refresh_token"},
+		"client_id":     {claudeCode},
+		"refresh_token": {tok["refresh_token"].(string)},
+		"resource":      {e.mcpURL},
+		"scope":         {"apotek.read apotek.payroll"},
+	})
+	if status == http.StatusOK && strings.Contains(fmt.Sprint(out["scope"]), "apotek.payroll") {
+		t.Fatalf("refresh added payroll: %v", out)
+	}
+	if status == http.StatusOK {
+		t.Fatalf("refresh asking for more scope succeeded: %v", out)
+	}
 }

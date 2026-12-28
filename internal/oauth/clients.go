@@ -219,7 +219,7 @@ func handleClient(ctx context.Context, c *goidc.Client) error {
 		c.RedirectURIs = append(c.RedirectURIs, ru)
 	}
 
-	c.ScopeIDs = strings.Join([]string{connection.ScopeRead, connection.ScopeWrite, connection.ScopeOfflineAccess}, " ")
+	c.ScopeIDs = strings.Join(connection.AllScopes, " ")
 	c.GrantTypes = slices.DeleteFunc(slices.Clone(c.GrantTypes), func(g goidc.GrantType) bool {
 		return g != goidc.GrantAuthorizationCode && g != goidc.GrantRefreshToken
 	})

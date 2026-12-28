@@ -83,7 +83,7 @@ func TestHandleClientKeepsOnlyAllowedRedirects(t *testing.T) {
 	if len(c.GrantTypes) != 2 {
 		t.Fatalf("grant types: %v", c.GrantTypes)
 	}
-	if c.ScopeIDs != "apotek.read apotek.write offline_access" {
+	if c.ScopeIDs != "apotek.read apotek.write apotek.payroll offline_access" {
 		t.Fatalf("scopes: %q", c.ScopeIDs)
 	}
 }

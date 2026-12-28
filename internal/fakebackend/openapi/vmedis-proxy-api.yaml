@@ -1,0 +1,5072 @@
+openapi: 3.0.3
+
+info:
+  title: Vmedis Proxy API
+  description: |
+    Proxy API for Vmedis, providing pharmacy-related APIs such as sales, drugs,
+    procurements, stock opnames, shifts, rejected drugs, and Vmedis token management.
+
+    ## Authentication
+    Authentication is done by sending the user's email address in the `X-Email` header.
+    Requests without the header are treated as the `guest` user. Some endpoints
+    require the `admin` or `staff` role and respond with `403` otherwise.
+
+    ## API versions
+    - `/api/v1`: raw data endpoints.
+    - `/api/v2`: endpoints where the response is generated on the server side and
+      authentication might affect the response.
+
+    ## Time range query parameters
+    Endpoints that accept a time range use the following query parameters
+    (all dates use the `YYYY-MM-DD` format):
+    - `date`: a single day.
+    - `from` + `until` (alias `to`): an inclusive day range. When only `from` is
+      given, the range ends at the end of today.
+    - When no parameter is given, the range defaults to today.
+  version: 1.0.0
+
+servers:
+  - url: /
+    description: This server.
+
+tags:
+  - name: Auth
+    description: User authentication.
+  - name: Sales
+    description: Sales and sale statistics.
+  - name: Drugs
+    description: Drug inventory.
+  - name: Procurements
+    description: Drug procurements, recommendations, and invoice calculators.
+  - name: Purchase Orders
+    description: Purchase order letters (surat pesanan) sent to suppliers.
+  - name: Debt Payments
+    description: OCBC BI-FAST upload files paying supplier debts (pembayaran hutang).
+  - name: Stock Opnames
+    description: Stock opnames (physical stock counts).
+  - name: Shifts
+    description: Cashier shifts.
+  - name: Suppliers
+    description: Suppliers the pharmacy procures drugs from.
+  - name: Rejected Drugs
+    description: Drugs asked by customers but not sold (yet).
+  - name: Vmedis Tokens
+    description: Vmedis session token management.
+  - name: Documentation
+    description: API documentation.
+  - name: Health
+    description: Liveness of the server process.
+  - name: Journal Entries
+    description: Journal entries (jurnal keuangan) in Vmedis.
+
+security:
+  - {}
+  - EmailAuth: []
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [Health]
+      summary: Health check
+      description: >-
+        Returns 200 while the server is serving. Used as the Kubernetes
+        readiness probe, so it checks no dependency (database, Redis or
+        Vmedis). Not traced or logged.
+      security:
+        - {}
+      responses:
+        '200':
+          description: The server is serving.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /docs:
+    get:
+      operationId: getApiDocs
+      tags: [Documentation]
+      summary: Interactive API documentation
+      description: Returns an HTML page that renders this specification with Redoc.
+      security:
+        - {}
+      responses:
+        '200':
+          description: HTML documentation page.
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /docs/openapi.yaml:
+    get:
+      operationId: getOpenApiSpec
+      tags: [Documentation]
+      summary: OpenAPI specification
+      description: Returns this OpenAPI specification in YAML format.
+      security:
+        - {}
+      responses:
+        '200':
+          description: OpenAPI specification.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /api/v1/sales:
+    get:
+      operationId: getSales
+      tags: [Sales]
+      summary: Get sales
+      description: Returns the sales in the given time range (defaults to today).
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+      responses:
+        '200':
+          description: Sales in the given time range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/sales/drugs:
+    get:
+      operationId: getSoldDrugs
+      tags: [Sales]
+      summary: Get sold drugs
+      description: Returns the drugs sold in the given time range (defaults to today), aggregated per drug.
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+      responses:
+        '200':
+          description: Sold drugs in the given time range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SoldDrugsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/sales/units:
+    get:
+      operationId: searchSaleLines
+      tags: [Sales]
+      summary: Search sale lines
+      description: |
+        Returns the lines of the sales sold in the given time range (at most
+        31 days), most recent sale first, matching the invoice number or drug
+        name. Used by apotek-hris to record ED sales. Never cached.
+        Requires the `admin` or `staff` role.
+      parameters:
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - name: q
+          in: query
+          description: Matches the invoice number or drug name (case-insensitive, partial).
+          schema:
+            type: string
+        - name: discounted
+          in: query
+          description: When true, only lines with a discount above zero.
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: The matching sale lines.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaleLinesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/sales/units/lookup:
+    get:
+      operationId: lookupSaleLines
+      tags: [Sales]
+      summary: Look up sale lines
+      description: |
+        Returns the sale lines named by the `line` parameters. Lines that don't
+        exist are left out. Never cached. Requires the `admin` or `staff` role.
+      parameters:
+        - name: line
+          in: query
+          required: true
+          description: '`<idInSale>:<invoiceNumber>`, repeated, 1 to 100 times.'
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        '200':
+          description: The sale lines that exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaleLinesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/sales/accounts:
+    get:
+      operationId: getSalesAccounts
+      tags: [Sales]
+      summary: Get sales accounts
+      description: |
+        Returns the distinct, non-empty salesman names and cashier usernames of
+        the sales sold since `since`. Requires the `admin` or `staff` role.
+      parameters:
+        - name: since
+          in: query
+          description: First day to look at. Defaults to 180 days ago.
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: The salesmen and cashiers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesAccounts'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/sales/dump:
+    get:
+      operationId: getSalesDump
+      tags: [Sales]
+      summary: Get the status of the on-demand sales dump
+      description: |
+        Tells whether an on-demand sales dump is running (and over which
+        dates), how the last one ended, and when the sales dump (scheduled or
+        on demand) last succeeded over dates up to today. Requires the `admin`
+        or `staff` role.
+      responses:
+        '200':
+          description: No dump is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '202':
+          description: A dump is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          description: The dump status store is not configured.
+    post:
+      operationId: dumpSales
+      tags: [Sales]
+      summary: Dump the sales of some dates from Vmedis now
+      description: |
+        Dumps the sales (with their lines) from `from` to `until` from Vmedis
+        in the background, and today's sales statistics when the dates include
+        today. Without dates, today's sales are dumped, so a sale made minutes
+        ago can be found without waiting for the scheduled dump. At most 366
+        days at once.
+        Answers 202 with the running dump; poll `GET /api/v1/sales/dump` until
+        `running` is false, then read `lastRun.outcome` (or, for today, check
+        that `lastSyncedAt` is at or after `startedAt`). Only one dump runs at
+        a time: a request whose dates the running dump covers joins it, any
+        other answers 409. If the same dates (or, for today alone, the sales)
+        were dumped less than a minute ago, nothing starts and the answer is
+        200. Requires the `admin` or `staff` role.
+      parameters:
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+      responses:
+        '200':
+          description: The dates were dumped less than a minute ago; nothing started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '202':
+          description: A dump is running (just started, or joined).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: A dump over other dates is running (or being stopped).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunConflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          description: The dump status store is not configured.
+    delete:
+      operationId: stopSalesDump
+      tags: [Sales]
+      summary: Stop the running on-demand sales dump
+      description: |
+        Asks the running dump to stop; it does within a few seconds, and
+        `lastRun.outcome` is then `stopped`. What it dumped so far stays.
+        Asking when none runs does nothing. Requires the `admin` or `staff`
+        role.
+      responses:
+        '200':
+          description: No dump is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '202':
+          description: The dump is stopping; poll `GET /api/v1/sales/dump`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          description: The dump status store is not configured.
+
+  /api/v1/sales/statistics:
+    get:
+      operationId: getSalesStatistics
+      tags: [Sales]
+      summary: Get sales statistics
+      description: |
+        Returns the history of sales statistics pulled in the given time range
+        (defaults to today), together with a daily aggregation.
+        Responses are cached for one minute.
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+      responses:
+        '200':
+          description: Sales statistics history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/sales/statistics/sensors:
+    get:
+      operationId: getSalesStatisticsSensors
+      tags: [Sales]
+      summary: Get sales statistics sensors
+      description: |
+        Special endpoint for creating Home Assistant sensors based on sale statistics.
+        Returns today's and yesterday's statistics as formatted strings.
+        Responses are cached for one minute.
+      responses:
+        '200':
+          description: Sales statistics sensors.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsSensorsResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/drugs:
+    get:
+      operationId: getDrugs
+      tags: [Drugs]
+      summary: Get or search the drugs
+      description: |
+        Without parameters, returns all drugs in the inventory (`DrugsResponse`),
+        as it always has.
+
+        With any of `q`, `code`, `stock`, `page` or `pageSize`, searches them
+        instead and returns one page, ordered by name, with the number of matches
+        (`DrugSearchResponse`). Filtering and paging happen in the database.
+
+        Either way only recently updated drugs are returned: those updated within
+        the shortest of 27 hours, 3, 7 or 30 days that holds at least 1,000 drugs,
+        or else every drug. A search chooses that window from all drugs before
+        filtering, so it covers the same drugs as the unfiltered list.
+
+        Responses are cached for one minute, per full URL.
+      parameters:
+        - name: q
+          in: query
+          description: Part of the name or the Vmedis code, ignoring case.
+          schema:
+            type: string
+        - name: code
+          in: query
+          description: Exact Vmedis codes. Repeat the parameter for several.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+        - name: stock
+          in: query
+          description: |
+            `out`: no stock left in any unit.
+            `below_minimum`: a minimum stock is set and the stock, converted to the
+            drug's smallest unit, is below it. A drug whose stock or minimum is in
+            a unit that can't be converted is included too, with
+            `stockUnconvertible: true`.
+          schema:
+            type: string
+            enum: [out, below_minimum]
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: All drugs, or one page of a search.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/DrugsResponse'
+                  - $ref: '#/components/schemas/DrugSearchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/drugs/to-stock-opname:
+    get:
+      operationId: getDrugsToStockOpname
+      tags: [Drugs]
+      summary: Get drugs to stock opname
+      description: |
+        Returns the drugs that should be stock-opnamed, i.e. drugs that have not
+        been stock-opnamed since the lookup start date until yesterday
+        (relative to the given `date`, which defaults to today).
+      parameters:
+        - name: mode
+          in: query
+          description: |
+            Selection mode:
+            - `sales-based`: based on drugs sold in the last month.
+            - `conservative`: based on all drugs.
+          schema:
+            type: string
+            enum: [sales-based, conservative]
+            default: sales-based
+        - $ref: '#/components/parameters/DateQuery'
+      responses:
+        '200':
+          description: Drugs to stock opname.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DrugsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/drugs/dump:
+    post:
+      operationId: dumpDrugs
+      tags: [Drugs]
+      summary: Dump drugs
+      description: Asynchronously dumps all drugs from Vmedis to the database.
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+
+  /api/v1/procurements/recommendations:
+    get:
+      operationId: getProcurementRecommendations
+      tags: [Procurements]
+      summary: Get procurement recommendations
+      description: |
+        Returns the latest procurement recommendations computed and stored in Redis.
+
+        With any of `q`, `page` or `pageSize`, returns one page of the
+        recommendations whose drug name, drug code or supplier contains `q`
+        (ignoring case), in their usual order, with the number of matches
+        (`RecommendationsSearchResponse`). The recommendations are one
+        precomputed list, so they are filtered in memory.
+      parameters:
+        - name: q
+          in: query
+          description: Part of the drug name, drug code or supplier, ignoring case.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: Procurement recommendations.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/RecommendationsResponse'
+                  - $ref: '#/components/schemas/RecommendationsSearchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/procurements/recommendations/status:
+    get:
+      operationId: getProcurementRecommendationStatus
+      tags: [Procurements]
+      summary: Get procurement recommendation status
+      description: |
+        Returns whether procurement recommendations are currently being generated.
+        `GENERATING` means a generation is in progress (the distributed lock is held);
+        `IDLE` means no generation is running.
+      responses:
+        '200':
+          description: Procurement recommendation status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationStatusResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/procurements/recommendations/dump:
+    post:
+      operationId: dumpProcurementRecommendations
+      tags: [Procurements]
+      summary: Dump procurement recommendations
+      description: Asynchronously recomputes the procurement recommendations from Vmedis and stores them in Redis.
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+
+  /api/v1/procurements/invoice-calculators:
+    get:
+      operationId: getInvoiceCalculators
+      tags: [Procurements]
+      summary: Get invoice calculators
+      description: Returns the invoice calculators of all suppliers.
+      responses:
+        '200':
+          description: Invoice calculators.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceCalculatorsResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/procurements/dump:
+    get:
+      operationId: getProcurementsDump
+      tags: [Procurements]
+      summary: Get the status of the on-demand procurements dump
+      description: Like `GET /api/v1/sales/dump`, for procurements.
+      responses:
+        '200':
+          description: No dump is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '202':
+          description: A dump is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          description: The dump status store is not configured.
+    post:
+      operationId: dumpProcurements
+      tags: [Procurements]
+      summary: Dump the procurements of some dates from Vmedis now
+      description: |
+        Dumps the procurements from `from` to `until` (or the body's
+        `startDate` and `endDate`) from Vmedis in the background. Without
+        dates, the last 14 days are dumped. Runs like `POST
+        /api/v1/sales/dump`: 202 while it runs, joined by requests it covers,
+        409 for other dates, 200 when the same dates were dumped less than a
+        minute ago.
+      parameters:
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DumpProcurementsRequest'
+      responses:
+        '200':
+          description: The dates were dumped less than a minute ago; nothing started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '202':
+          description: A dump is running (just started, or joined).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: A dump over other dates is running (or being stopped).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunConflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          description: The dump status store is not configured.
+    delete:
+      operationId: stopProcurementsDump
+      tags: [Procurements]
+      summary: Stop the running on-demand procurements dump
+      description: Like `DELETE /api/v1/sales/dump`, for procurements.
+      responses:
+        '200':
+          description: No dump is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '202':
+          description: The dump is stopping; poll `GET /api/v1/procurements/dump`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DumpRunStatus'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          description: The dump status store is not configured.
+
+  /api/v1/procurements/purchase-orders/options:
+    get:
+      operationId: getPurchaseOrderOptions
+      tags: [Purchase Orders]
+      summary: Get purchase order options
+      description: |
+        Returns what the dashboard needs to create a purchase order: the
+        templates, the pharmacist who signs (Apoteker Penanggung Jawab), and
+        the Vmedis pages where suppliers and drugs are edited. Responds with `503` until
+        the pharmacy details are configured. Requires the `admin` or `staff`
+        role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: Purchase order options.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderOptionsResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/NotConfigured'
+
+  /api/v1/procurements/purchase-orders:
+    get:
+      operationId: listPurchaseOrders
+      tags: [Purchase Orders]
+      summary: List purchase orders
+      description: |
+        Returns a page of the purchase orders matching all the given filters,
+        newest first. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive partial match on the number or any item's drug name.
+          schema:
+            type: string
+        - name: from
+          in: query
+          description: Earliest creation date (inclusive), `YYYY-MM-DD` in Asia/Jakarta.
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          description: Latest creation date (inclusive), `YYYY-MM-DD` in Asia/Jakarta.
+          schema:
+            type: string
+            format: date
+        - name: supplierVmedisId
+          in: query
+          schema:
+            type: integer
+        - name: templateId
+          in: query
+          schema:
+            type: string
+        - name: createdByEmployeeId
+          in: query
+          description: The HRIS ID of the employee who created the purchase order.
+          schema:
+            type: integer
+        - name: status
+          in: query
+          description: Only active or only cancelled purchase orders. Both when left out.
+          schema:
+            type: string
+            enum: [active, cancelled]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: A page of purchase orders.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrdersResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      operationId: createPurchaseOrder
+      tags: [Purchase Orders]
+      summary: Create a purchase order
+      description: |
+        Assigns the next number in the template's monthly series (by the
+        creation date in Asia/Jakarta) and stores the purchase order with
+        snapshots of the supplier, the signer and the letterhead. Numbers are
+        unique even under concurrent requests. The login email (`X-Email`) is
+        stored for audit.
+
+        Send an `idempotencyKey` (e.g. a UUID made once per dialog opening):
+        a retry with the same key responds with `200` and the purchase order
+        the first request created, with `replayed: true`, instead of creating
+        another one and using up another number. Download the PDF with
+        `GET /api/v1/procurements/purchase-orders/{id}/pdf`. Responds with
+        `503` until the pharmacy details are configured. Requires the `admin`
+        or `staff` role.
+
+        On templates with `controlled` item fields (Prekursor, OOT), every
+        item must be a drug synced from Vmedis with its zat aktif and bentuk &
+        kekuatan filled in there; those are taken from the synced drug, not
+        from the request. `quantity` must be a whole number from 1 to 999999
+        and `smallestPackage` is required. The quantity in words is generated.
+        Templates with a `wet` signature always store the signer, whatever
+        `includePharmacistSignature` says.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePurchaseOrderRequest'
+      responses:
+        '200':
+          description: The purchase order an earlier request with the same `idempotencyKey` created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePurchaseOrderResponse'
+        '201':
+          description: The created purchase order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePurchaseOrderResponse'
+        '400':
+          description: |
+            Invalid request, including an unknown template. `invalidItems`
+            lists the indexes of the items without a drug name or quantity,
+            over the length limits, or, on controlled templates, not in Vmedis,
+            incomplete in Vmedis, or with an invalid quantity or smallest
+            package.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The supplier does not exist (anymore).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/NotConfigured'
+
+  /api/v1/procurements/purchase-orders/creators:
+    get:
+      operationId: listPurchaseOrderCreators
+      tags: [Purchase Orders]
+      summary: List purchase order creators
+      description: |
+        Returns the employees who have created at least one purchase order,
+        with the name from their latest one, ordered by name. Requires the
+        `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: Purchase order creators.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderCreatorsResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/procurements/purchase-orders/item-details:
+    get:
+      operationId: getPurchaseOrderItemDetails
+      tags: [Purchase Orders]
+      summary: Get purchase order item details
+      description: |
+        Returns what the synced Vmedis drugs have on the given drugs for the
+        controlled item fields of a template: zat aktif, bentuk & kekuatan,
+        units, and the golongan with whether it is the template's drug class.
+        Reads only this service's database, never Vmedis. Requires the
+        `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: templateId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: codes
+          in: query
+          description: Comma-separated Vmedis drug codes, at most 500.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The item details, in the order of the unique codes given.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderItemDetailsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/procurements/purchase-orders/item-details/refresh:
+    post:
+      operationId: refreshPurchaseOrderItemDetails
+      tags: [Purchase Orders]
+      summary: Refresh purchase order item details from Vmedis
+      description: |
+        Fetches the given drugs from Vmedis again, stores them, and returns
+        their item details. For after the operator filled a drug's data in
+        Vmedis. Codes of drugs that are not synced are returned as not found
+        without calling Vmedis. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                templateId:
+                  type: string
+                codes:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: string
+              required: [templateId, codes]
+      responses:
+        '200':
+          description: The refreshed item details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderItemDetailsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          description: Vmedis could not be reached or returned an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/procurements/purchase-orders/{id}/cancel:
+    post:
+      operationId: cancelPurchaseOrder
+      tags: [Purchase Orders]
+      summary: Cancel a purchase order
+      description: |
+        Marks the purchase order as cancelled (dibatalkan). It stays in the
+        list with its number, which is never reused, and its PDF gets a
+        DIBATALKAN watermark and line. Cannot be undone. The login email
+        (`X-Email`) is stored for audit. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                cancelledByEmployee:
+                  $ref: '#/components/schemas/PurchaseOrderEmployee'
+              required: [reason, cancelledByEmployee]
+      responses:
+        '200':
+          description: The cancelled purchase order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The purchase order is already cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/procurements/purchase-orders/{id}:
+    get:
+      operationId: getPurchaseOrder
+      tags: [Purchase Orders]
+      summary: Get a purchase order
+      description: Returns a purchase order with its items. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderID'
+      responses:
+        '200':
+          description: The purchase order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/procurements/purchase-orders/{id}/pdf:
+    get:
+      operationId: getPurchaseOrderPdf
+      tags: [Purchase Orders]
+      summary: Download a purchase order PDF
+      description: |
+        Renders the purchase order as an A4 PDF from its stored snapshots, so
+        it is the same document every time, even after the supplier or the
+        config changed. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderID'
+      responses:
+        '200':
+          description: |
+            The PDF. `Content-Disposition` names it
+            `<YYYY-MM-DD> - <supplier> - <template name> - <number with / as ->.pdf`,
+            with both `filename` (ASCII) and `filename*` (UTF-8). A cancelled
+            purchase order's name ends in ` - DIBATALKAN.pdf`.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stock-opnames:
+    get:
+      operationId: getStockOpnames
+      tags: [Stock Opnames]
+      summary: Get stock opnames
+      description: Returns the stock opnames in the given time range (defaults to today).
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+      responses:
+        '200':
+          description: Stock opnames in the given time range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockOpnamesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stock-opnames/compacted:
+    get:
+      operationId: getCompactedStockOpnames
+      tags: [Stock Opnames]
+      summary: Get compacted stock opnames
+      description: |
+        Returns the stock opnames in the given time range (defaults to today),
+        compacted per drug per day with the batch-level changes listed.
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+      responses:
+        '200':
+          description: Compacted stock opnames in the given time range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompactedStockOpnamesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stock-opnames/summaries:
+    get:
+      operationId: getStockOpnameSummaries
+      tags: [Stock Opnames]
+      summary: Get stock opname summaries
+      description: Returns per-drug summaries of the stock opnames in the given time range (defaults to today).
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+      responses:
+        '200':
+          description: Stock opname summaries in the given time range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummariesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/stock-opnames/dump:
+    post:
+      operationId: dumpTodayStockOpnames
+      tags: [Stock Opnames]
+      summary: Dump today's stock opnames
+      description: Asynchronously dumps today's stock opnames from Vmedis to the database.
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+
+  /api/v1/suppliers:
+    get:
+      operationId: getSuppliers
+      tags: [Suppliers]
+      summary: Get all suppliers
+      description: |
+        Returns all the suppliers synced from Vmedis to the database, ordered by
+        name. Suppliers no longer in Vmedis are left out. Requires the `admin`
+        or `staff` role.
+
+        With any of `q`, `page` or `pageSize`, returns one page of the suppliers
+        whose name or code contains `q` (ignoring case), with the number of
+        matches (`SuppliersSearchResponse`), filtered and paged in the database.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: q
+          in: query
+          description: Part of the name or code, ignoring case.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: All suppliers, or one page of a search.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SuppliersResponse'
+                  - $ref: '#/components/schemas/SuppliersSearchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/suppliers/dump:
+    post:
+      operationId: dumpSuppliers
+      tags: [Suppliers]
+      summary: Dump suppliers
+      description: |
+        Starts dumping all the suppliers from Vmedis to the database in the
+        background, soft-deleting the ones no longer in Vmedis. Only one dump
+        runs at a time, guarded by a distributed lock held for at most 5
+        minutes; if a dump is already running, responds with `409`. Use the
+        dump status endpoint to check whether a dump is in progress.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/suppliers/dump/status:
+    get:
+      operationId: getSupplierDumpStatus
+      tags: [Suppliers]
+      summary: Get supplier dump status
+      description: |
+        Returns whether a supplier dump is currently in progress.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: Supplier dump status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierDumpStatusResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/vmedis/journal-entries:
+    get:
+      operationId: findJournalEntries
+      tags: [Journal Entries]
+      summary: Find or search journal entries in Vmedis
+      description: |
+        Read live from Vmedis on every call, never cached, under the shared Vmedis
+        rate limit. Requires the `admin` role.
+
+        **One-day lookup** (only `date` and `q`): lists the active entries dated
+        `date` whose keterangan contains `q` (case-insensitive), all of them
+        (`JournalEntriesResponse`). HRIS uses it to avoid posting a salary twice.
+
+        **Period search** (any of `from`, `until`, `voucherNo`, `username`,
+        `status`, `page` or `pageSize`): the filters of the Vmedis Data Jurnal
+        Keuangan page, applied by Vmedis, with the total from Vmedis' own count
+        (`JournalSearchResponse`). The period is `from` to `until` (or `date` for
+        both), at most 366 days. Entries come newest first: the ones recorded last
+        come first, which is not always the order of their dates, since an entry
+        can be recorded with an earlier date. An entry recorded while paging can
+        shift a page by one.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: date
+          in: query
+          description: |
+            The day of a one-day lookup. In a period search, the period when `from`
+            and `until` are left out.
+          schema:
+            type: string
+            format: date
+        - name: q
+          in: query
+          description: Part of the keterangan, ignoring case. Every entry when left out.
+          schema:
+            type: string
+        - name: from
+          in: query
+          description: First day of a period search.
+          schema:
+            type: string
+            format: date
+        - name: until
+          in: query
+          description: Last day of a period search, at most 365 days after `from`.
+          schema:
+            type: string
+            format: date
+        - name: voucherNo
+          in: query
+          description: Part of the No. Bukti, ignoring case.
+          schema:
+            type: string
+        - name: username
+          in: query
+          description: The petugas' Vmedis username, ignoring case. An unknown one is a `400`.
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Defaults to `active`.
+          schema:
+            type: string
+            enum: [active, inactive, all]
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+      responses:
+        '200':
+          description: The entries found.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/JournalEntriesResponse'
+                  - $ref: '#/components/schemas/JournalSearchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    post:
+      operationId: createJournalEntry
+      tags: [Journal Entries]
+      summary: Create a journal entry in Vmedis
+      description: |
+        Creates one journal entry in Vmedis (Data Jurnal Keuangan): `amount`
+        moves from the credit account to the debit account on `date`. The
+        account codes are resolved to Vmedis account IDs, a No. Bukti is
+        reserved for the date, and the entry is saved under the configured
+        Vmedis user (`vmedis_v2.uid`). Never cached, and the save is never
+        retried automatically. Requires the `admin` role; the login email
+        (`X-Email`) and the payloads are stored for audit.
+
+        The `Idempotency-Key` header is required. A request with a key used
+        before responds with `200` and the entry created then, with
+        `replayed: true`. When an earlier attempt failed in a way that may
+        still have saved the entry (e.g. a timeout), the retry first looks
+        for an entry with the same date, keterangan and amount in Vmedis and
+        returns it instead of saving another. A key reused for a different
+        entry, or one being sent right now, responds with `409`.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: At most 100 characters, e.g. `hris-snapshot-42-salary-0`.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateJournalEntryRequest'
+      responses:
+        '200':
+          description: The entry created by an earlier request with the same key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateJournalEntryResponse'
+        '201':
+          description: The entry was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateJournalEntryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '502':
+          description: |
+            Vmedis failed or could not be reached. `outcomeUnknown` is true
+            when Vmedis may have saved the entry anyway (e.g. the save timed
+            out): don't treat it as failed; retry with the same key, which
+            returns the entry if it exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, outcomeUnknown]
+                properties:
+                  error:
+                    type: string
+                  outcomeUnknown:
+                    type: boolean
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/vmedis/journal-entries/{id}:
+    get:
+      operationId: getJournalEntry
+      tags: [Journal Entries]
+      summary: Get a journal entry in Vmedis
+      description: |
+        Returns one journal entry with its debit and credit accounts, read live
+        from Vmedis (the call of the detail view of its Data Jurnal Keuangan
+        page). Never cached, under the shared Vmedis rate limit. Requires the
+        `admin` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The Vmedis journal ID (`vmedisId`, jrlid).
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalEntryDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/login:
+    post:
+      operationId: loginUser
+      tags: [Auth]
+      summary: Login
+      description: |
+        Logs a user in by email. The user is created with the `guest` role if it
+        does not exist yet. Alias of `/api/v1/auth/login`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: The logged-in user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      tags: [Auth]
+      summary: Login
+      description: |
+        Logs a user in by email. The user is created with the `guest` role if it
+        does not exist yet. Alias of `/api/v1/users/login`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: The logged-in user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v2/drugs:
+    get:
+      operationId: getDrugsV2
+      tags: [Drugs]
+      summary: Get all drugs (v2)
+      description: |
+        Returns all drugs as display-ready text. What each role sees depends on
+        the role of the authenticated user:
+
+        | | admin, staff | reseller | guest, signed out |
+        |---|---|---|---|
+        | Prices | Harga Normal, Harga Diskon, Harga Resep | Harga Normal, Harga Diskon | Harga Normal |
+        | Stock | yes | yes | yes |
+        | Stok Minimum, Kode Obat Vmedis | yes | no | no |
+
+        By default each drug is a list of sections. With `format=columns`, each
+        drug is one row with a value per price column instead, which the
+        dashboard's Daftar Harga uses. The default format stays for the old
+        dashboard at /v1 and the drug pickers.
+        Responses are cached for one minute per request and user role.
+      parameters:
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [columns]
+          description: '`columns` returns `DrugsColumnsResponseV2` instead of sections.'
+      responses:
+        '200':
+          description: All drugs, as sections or, with `format=columns`, as price columns.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/DrugsResponseV2'
+                  - $ref: '#/components/schemas/DrugsColumnsResponseV2'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/sales/drugs/{drug_code}/last:
+    get:
+      operationId: getLastDrugSales
+      tags: [Sales]
+      summary: Get last sales of a drug
+      description: |
+        Returns the last sales of the given drug as a display-ready table,
+        most recent first. Requires the `admin` or `staff` role. Responses are
+        cached for one minute.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: drug_code
+          in: path
+          required: true
+          description: The Vmedis code of the drug.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum number of sales to return. Capped at 20.
+          schema:
+            type: integer
+            default: 5
+      responses:
+        '200':
+          description: The last sales of the drug as a table.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/sales/invoices:
+    get:
+      operationId: getSaleInvoices
+      tags: [Sales]
+      summary: List sale invoices
+      description: |
+        Lists the sale invoices sold in the given time range (whole days,
+        defaults to today), newest first, one page at a time. The summary
+        (Total Penjualan, Banyak Faktur, Tunai, Non-tunai), the table footer
+        and the pagination total cover every matching invoice, not only the
+        page. Filter options are the distinct values of the whole range.
+        `q` matches the invoice number, patient or doctor (partial,
+        case-insensitive), or the name (partial) or code (exact) of a drug in
+        the invoice. `stale` is true when the range includes today and the
+        last successful sales dump is more than an hour old.
+        Requires the `admin` role. Responses are cached for one minute.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+        - $ref: '#/components/parameters/ListSearchQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+        - name: payment
+          in: query
+          description: Payment type, e.g. `TUNAI`. Repeat to select several; omit for all.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+        - name: shift
+          in: query
+          description: Vmedis shift code, e.g. `20261209-PAGI-rodiansyah`. Repeat to select several; omit for all.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+        - name: cashier
+          in: query
+          description: Cashier username. Repeat to select several; omit for all.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+        - name: salesman
+          in: query
+          description: Salesman name. Repeat to select several; omit for all.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+      responses:
+        '200':
+          description: One page of the matching invoices, with totals over all of them.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FilteredList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/sales/invoices/{invoice_number}:
+    get:
+      operationId: getSaleInvoice
+      tags: [Sales]
+      summary: Get a sale invoice
+      description: |
+        Returns one invoice with its lines and a breakdown of its total that
+        always adds up to the invoice total. The invoice number is matched as
+        the rest of the path, so a number containing `/` works either
+        URL-encoded or as is. Requires the `admin` role. Responses are cached
+        for one minute.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: invoice_number
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The invoice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/procurements/drugs/{drug_code}/last:
+    get:
+      operationId: getLastDrugProcurements
+      tags: [Procurements]
+      summary: Get last procurements of a drug
+      description: |
+        Returns the last procurements of the given drug as a display-ready table.
+        Requires the `admin` or `staff` role. Responses are cached for one minute.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: drug_code
+          in: path
+          required: true
+          description: The Vmedis code of the drug.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum number of procurements to return.
+          schema:
+            type: integer
+            default: 5
+      responses:
+        '200':
+          description: The last procurements of the drug as a table.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/procurements/suppliers/recap:
+    get:
+      operationId: getSupplierProcurementRecaps
+      tags: [Procurements]
+      summary: Get procurement recap per supplier
+      description: |
+        Returns the total procurement amount per supplier in the given time range
+        (defaults to today), based on the invoice date, as a display-ready table
+        sorted by the total amount, descending. The table footer contains the
+        total of all suppliers. Requires the `admin` or `staff` role.
+        Responses are cached for one minute.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+      responses:
+        '200':
+          description: The procurement recap per supplier as a table.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/procurements/invoices:
+    get:
+      operationId: getProcurementInvoices
+      tags: [Procurements]
+      summary: List procurement invoices
+      description: |
+        Lists the procurement invoices whose invoice date is in the given time
+        range (defaults to today), latest invoice date first, one page at a
+        time. The summary (Total Pembelian, Tunai, Hutang, Konsinyasi), the
+        table footer and the pagination total cover every matching invoice,
+        not only the page. Filter options are the distinct values of the
+        whole range. `q` matches the invoice number or supplier (partial,
+        case-insensitive), or the name (partial) or code (exact) of a drug in
+        the invoice. `stale` is true when the range includes today and the
+        last successful procurements dump is more than two hours old.
+        Requires the `admin` role. Responses are cached for one minute.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+        - $ref: '#/components/parameters/ListSearchQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/PageSizeQuery'
+        - name: supplier
+          in: query
+          description: Supplier name. Repeat to select several; omit for all.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+        - name: paymentType
+          in: query
+          description: "Payment type (`TUNAI`, `HUTANG` or `KONSINYASI`). Repeat to select several; omit for all."
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+        - name: account
+          in: query
+          description: Payment account. Repeat to select several; omit for all.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+        - name: operator
+          in: query
+          description: Username of who input the invoice. Repeat to select several; omit for all.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
+      responses:
+        '200':
+          description: One page of the matching invoices, with totals over all of them.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FilteredList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/procurements/invoices/{invoice_number}:
+    get:
+      operationId: getProcurementInvoice
+      tags: [Procurements]
+      summary: Get a procurement invoice
+      description: |
+        Returns one invoice with its lines and a breakdown of its total that
+        always adds up to the invoice total. The invoice number is matched as
+        the rest of the path, so a number containing `/` works either
+        URL-encoded or as is. Requires the `admin` role. Responses are cached
+        for one minute.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: invoice_number
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The invoice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/shifts:
+    get:
+      operationId: getShifts
+      tags: [Shifts]
+      summary: Get shifts
+      description: |
+        Returns the cashier shifts in the given time range (defaults to today)
+        as a display-ready table. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+      responses:
+        '200':
+          description: Shifts in the given time range as a table.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/shifts/dump:
+    post:
+      operationId: dumpShifts
+      tags: [Shifts]
+      summary: Dump shifts
+      description: |
+        Asynchronously dumps the shifts in the given time range (defaults to today)
+        from Vmedis to the database. The dump is guarded by a distributed lock held
+        for at most 30 seconds; if a dump is already running, the request is a no-op.
+        Use the dump status endpoint to check whether a dump is in progress.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DumpShiftRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/shifts/dump/status:
+    get:
+      operationId: getShiftDumpStatus
+      tags: [Shifts]
+      summary: Get shift dump status
+      description: |
+        Returns whether a shift dump is currently in progress.
+        `DUMPING` means a dump is running (the distributed lock is held);
+        `IDLE` means no dump is running. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: Shift dump status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftDumpStatusResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/shifts/{vmedis_id}:
+    get:
+      operationId: getShiftByVmedisID
+      tags: [Shifts]
+      summary: Get shift by Vmedis ID
+      description: |
+        Returns the shift with the given Vmedis ID as a display-ready table of
+        label/value rows. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ShiftVmedisID'
+      responses:
+        '200':
+          description: The shift as a table.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/shifts/{vmedis_id}/show:
+    get:
+      operationId: showShift
+      tags: [Shifts]
+      summary: Show shift as HTML
+      description: |
+        Renders the shift with the given Vmedis ID as an HTML page.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ShiftVmedisID'
+      responses:
+        '200':
+          description: The shift rendered as an HTML page.
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/rejected-drugs:
+    get:
+      operationId: getRejectedDrugs
+      tags: [Rejected Drugs]
+      summary: Get rejected drugs
+      description: |
+        Returns rejected drugs as a display-ready table. The row IDs are the
+        rejected drug IDs.
+
+        The rejected drugs are filtered by query parameters. All filters are
+        optional and can be combined. Unlike other time-range endpoints, the
+        created-at filter is only applied when a date query parameter is sent.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: query
+          in: query
+          description: Fuzzy-matches drug name and resolution notes.
+          schema:
+            type: string
+        - name: drug_name
+          in: query
+          description: Fuzzy-matches the drug name.
+          schema:
+            type: string
+        - name: resolution_notes
+          in: query
+          description: Fuzzy-matches the resolution notes.
+          schema:
+            type: string
+        - name: resolutions
+          in: query
+          description: |
+            Filter by resolutions. Can be repeated and/or given as a
+            comma-separated list. `resolution` is accepted as an alias.
+            Values are case-insensitive.
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/RejectedDrugResolution'
+        - name: created_by
+          in: query
+          description: Exact match on the email of the user who created the entry.
+          schema:
+            type: string
+        - name: resolved_by
+          in: query
+          description: Exact match on the email of the user who resolved the entry.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/FromQuery'
+        - $ref: '#/components/parameters/UntilQuery'
+        - $ref: '#/components/parameters/ToQuery'
+        - name: resolved_from
+          in: query
+          description: Start of the resolved-at date range, in `YYYY-MM-DD` format.
+          schema:
+            type: string
+            format: date
+        - name: resolved_until
+          in: query
+          description: End (inclusive) of the resolved-at date range, in `YYYY-MM-DD` format.
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: The matching rejected drugs as a table.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      operationId: createRejectedDrug
+      tags: [Rejected Drugs]
+      summary: Create a rejected drug
+      description: |
+        Creates a rejected drug entry with the `UNRESOLVED` resolution.
+        The creator is taken from the authenticated user.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRejectedDrugRequest'
+      responses:
+        '201':
+          description: The created rejected drug.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RejectedDrugResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/rejected-drugs/resolutions:
+    get:
+      operationId: getRejectedDrugResolutions
+      tags: [Rejected Drugs]
+      summary: Get available resolutions
+      description: |
+        Returns all known rejected drug resolutions as labeled options,
+        e.g. for the resolution filter dropdown. The option values are
+        `RejectedDrugResolution` values.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: All known resolutions as labeled options.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Options'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v2/rejected-drugs/form:
+    get:
+      operationId: getCreateRejectedDrugForm
+      tags: [Rejected Drugs]
+      summary: Get the create form
+      description: |
+        Returns an empty form for recording a new rejected drug. The filled
+        form can be submitted to `POST /api/v2/rejected-drugs`.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The create form.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Form'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v2/rejected-drugs/{id}:
+    get:
+      operationId: getRejectedDrug
+      tags: [Rejected Drugs]
+      summary: Get a rejected drug
+      description: |
+        Returns the rejected drug with the given ID as a display-ready
+        key-value table. Each row's columns are `[label, value]`.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RejectedDrugID'
+      responses:
+        '200':
+          description: The rejected drug as a key-value table.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      operationId: updateRejectedDrug
+      tags: [Rejected Drugs]
+      summary: Update a rejected drug
+      description: |
+        Updates the rejected drug with the given ID. Omitted (null) fields are
+        left unchanged. Setting a resolution other than `UNRESOLVED` marks the
+        entry as resolved by the authenticated user.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RejectedDrugID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRejectedDrugRequest'
+      responses:
+        '200':
+          description: The updated rejected drug.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RejectedDrugResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      operationId: deleteRejectedDrug
+      tags: [Rejected Drugs]
+      summary: Delete a rejected drug
+      description: Deletes the rejected drug with the given ID. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RejectedDrugID'
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/rejected-drugs/{id}/form:
+    get:
+      operationId: getUpdateRejectedDrugForm
+      tags: [Rejected Drugs]
+      summary: Get the update form
+      description: |
+        Returns a form prefilled with the current raw values of the rejected
+        drug, including the selectable resolutions. The filled form can be
+        submitted to `PATCH /api/v2/rejected-drugs/{id}`.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RejectedDrugID'
+      responses:
+        '200':
+          description: The prefilled update form.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Form'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/vmedis/tokens:
+    get:
+      operationId: getVmedisTokens
+      tags: [Vmedis Tokens]
+      summary: Get Vmedis tokens
+      description: |
+        Returns all Vmedis session tokens as a display-ready table, with each
+        token's status and Vmedis version (`V1`, `V2`, or `-` until the token
+        is refreshed). Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The Vmedis tokens as a table.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Table'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      operationId: insertVmedisToken
+      tags: [Vmedis Tokens]
+      summary: Insert a Vmedis token
+      description: Inserts a new Vmedis session token. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InsertTokenRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/vmedis/tokens/refresh:
+    post:
+      operationId: refreshVmedisTokens
+      tags: [Vmedis Tokens]
+      summary: Refresh Vmedis token statuses
+      description: |
+        Starts an asynchronous refresh of every non-expired Vmedis token's
+        status against Vmedis and returns immediately. Each token's version is
+        detected from which sales page it can open: the v1 one or the v2 one,
+        as Vmedis redirects a session from the other version's pages. A token
+        that gets the login page, or can open neither page, is marked
+        `EXPIRED`. The refresh is guarded by
+        a distributed lock held for at most one minute, so only one refresh runs
+        at a time. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/vmedis/tokens/refresh/status:
+    get:
+      operationId: getVmedisTokenRefreshStatus
+      tags: [Vmedis Tokens]
+      summary: Get Vmedis token refresh status
+      description: Reports whether a token refresh is currently in progress. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The token refresh status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenRefreshStatusResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/vmedis/tokens/expired:
+    delete:
+      operationId: deleteExpiredVmedisTokens
+      tags: [Vmedis Tokens]
+      summary: Delete all expired Vmedis tokens
+      description: Deletes every Vmedis token whose status is `EXPIRED`. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v2/vmedis/tokens/{id}:
+    delete:
+      operationId: deleteVmedisToken
+      tags: [Vmedis Tokens]
+      summary: Delete a Vmedis token
+      description: Deletes the Vmedis token with the given ID. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The ID of the token.
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        '200':
+          $ref: '#/components/responses/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/debt-payments/debts:
+    get:
+      operationId: listDebts
+      tags: [Debt Payments]
+      summary: List unpaid supplier invoices
+      description: |
+        Every supplier invoice (hutang obat) with something still owed, fetched
+        from Vmedis on every request (Pembayaran Hutang Obat, period "Semua
+        Data"). Never cached. Each invoice lists the files that already paid
+        it, since Vmedis is updated by hand after the transfer. Requires the
+        `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The unpaid invoices, oldest invoice first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebtsResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/debt-payments/bank-participants:
+    get:
+      operationId: listDebtPaymentBankParticipants
+      tags: [Debt Payments]
+      summary: List the banks suppliers can be paid to
+      description: OCBC's BI-FAST participant list, plus OCBC itself (NISPIDJA, "BANK OCBC NISP"). Transfers to OCBC accounts (NISPIDJA, or SYONIDJ1 OCBC UUS) are written as Internal Fund Transfer (IFT) lines. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The banks, ordered by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [bic, name]
+                  properties:
+                    bic:
+                      type: string
+                      example: CENAIDJA
+                    name:
+                      type: string
+                      example: BANK CENTRAL ASIA
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/debt-payments/bank-accounts:
+    get:
+      operationId: listSupplierBankAccounts
+      tags: [Debt Payments]
+      summary: List every supplier's saved bank account
+      description: |
+        One entry per supplier that has a saved account, for the supplier
+        list (Pembelian → Daftar Supplier). Suppliers with no saved account
+        are left out. Never cached. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The accounts, ordered by supplier ID.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SavedSupplierBankAccount'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/debt-payments/suppliers/{vmedisId}/bank-account:
+    parameters:
+      - name: vmedisId
+        in: path
+        required: true
+        description: The supplier's ID in Vmedis.
+        schema:
+          type: integer
+    get:
+      operationId: getSupplierBankAccount
+      tags: [Debt Payments]
+      summary: Get a supplier's saved bank account
+      description: The saved account, Vmedis' free-text account number as a hint, and every change, newest first. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierBankAccountResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      operationId: putSupplierBankAccount
+      tags: [Debt Payments]
+      summary: Save a supplier's bank account
+      description: |
+        Creates or replaces the account and logs the change (old, new, who,
+        when). Saving the same account again changes and logs nothing.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BankAccountInput'
+      responses:
+        '200':
+          description: The account after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierBankAccountResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/DebtPaymentProblems'
+
+  /api/v1/debt-payments/payees:
+    get:
+      operationId: listDebtPaymentPayees
+      tags: [Debt Payments]
+      summary: List the saved payees
+      description: Payees of manual transfers who are not suppliers, saved with their bank account, ordered by name. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The payees.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DebtPaymentPayee'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createDebtPaymentPayee
+      tags: [Debt Payments]
+      summary: Save a payee
+      description: |
+        Saves a payee of manual transfers with their account, so later
+        transfers can pick it (`payeeId`). Names are unique, ignoring case.
+        Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebtPaymentPayeeInput'
+      responses:
+        '201':
+          description: The saved payee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebtPaymentPayee'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/DebtPaymentProblems'
+
+  /api/v1/debt-payments/payees/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The payee's ID.
+        schema:
+          type: integer
+    put:
+      operationId: updateDebtPaymentPayee
+      tags: [Debt Payments]
+      summary: Change a saved payee
+      description: Replaces the payee's name and account and logs the change. Saving the same payee again changes and logs nothing. Files already made keep what they were made with. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebtPaymentPayeeInput'
+      responses:
+        '200':
+          description: The payee after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebtPaymentPayee'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/DebtPaymentProblems'
+    delete:
+      operationId: deleteDebtPaymentPayee
+      tags: [Debt Payments]
+      summary: Delete a saved payee
+      description: |
+        Removes the payee from the list and logs it. Files already made keep
+        what they were made with, the change log stays, and the name can be
+        saved again. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/debt-payments/payees/{id}/changes:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The payee's ID, deleted or not.
+        schema:
+          type: integer
+    get:
+      operationId: getDebtPaymentPayeeChanges
+      tags: [Debt Payments]
+      summary: Get a saved payee's change log
+      description: Every creation, change and deletion of the payee, newest first, also after it was deleted. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The changes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DebtPaymentPayeeChange'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/debt-payments/preview:
+    post:
+      operationId: previewDebtPayments
+      tags: [Debt Payments]
+      summary: Preview the transfers paying invoices
+      description: |
+        Fetches the invoices from Vmedis again and groups them into one
+        transfer per supplier, with the default amount (the outstanding total
+        rounded up to a whole rupiah), the default remark (the invoice
+        numbers in invoice date order, or `PEMBAYARAN <n> FAKTUR` when they
+        do not fit) and the saved account. Requires the `admin` or `staff`
+        role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoiceIds]
+              properties:
+                invoiceIds:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        '200':
+          description: The transfers, ordered by supplier name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebtPaymentPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/DebtPaymentChangedInvoices'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/debt-payments/files:
+    get:
+      operationId: listDebtPaymentFiles
+      tags: [Debt Payments]
+      summary: List the generated files
+      description: Newest first. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - name: from
+          in: query
+          description: Created on or after this day, `YYYY-MM-DD`.
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          description: Created on or before this day, `YYYY-MM-DD`.
+          schema:
+            type: string
+            format: date
+        - name: createdBy
+          in: query
+          description: The e-mail that made the file.
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: Matches the filename, a payee or an invoice number, case-insensitively.
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: pageSize
+          in: query
+          description: 1 to 100, default 20.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: A page of files.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, total, page, pageSize]
+                properties:
+                  files:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DebtPaymentFileSummary'
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  pageSize:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createDebtPaymentFile
+      tags: [Debt Payments]
+      summary: Make an OCBC BI-FAST upload file
+      description: |
+        Fetches the invoices from Vmedis again and refuses (409) if any is
+        gone, belongs to another supplier, or its outstanding amount differs
+        from the one sent. Then validates every transfer and refuses (422)
+        with every problem. On success it stores the file (and any account
+        saved with `saveBankAccount`) in one transaction and returns it.
+
+        Each line is an OCBC "Non Bulk File Upload" line (see
+        github.com/turfaa/ocbc-bifast-generator): BI-FAST FAST01, or an
+        Internal Fund Transfer (IFT) for an OCBC account, with customer ref
+        `HT<yymm>-<seq>-<n>`. The file is named
+        `OCBC_BIFAST_HUTANG_<yyyymmdd>_<seq>.txt`, numbered per month.
+
+        A request with a `requestId` that already made a file returns that
+        file with 200. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDebtPaymentFileRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/DebtPaymentFile'
+        '201':
+          $ref: '#/components/responses/DebtPaymentFile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/DebtPaymentChangedInvoices'
+        '422':
+          $ref: '#/components/responses/DebtPaymentProblems'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/NotConfigured'
+
+  /api/v1/debt-payments/files/creators:
+    get:
+      operationId: listDebtPaymentFileCreators
+      tags: [Debt Payments]
+      summary: List who made files
+      description: The e-mails that made at least one file, ordered. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      responses:
+        '200':
+          description: The e-mails.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/debt-payments/files/{id}:
+    get:
+      operationId: getDebtPaymentFile
+      tags: [Debt Payments]
+      summary: Get a file's transfers
+      description: Every transfer with its payee, account, amount, remark and invoices, as written. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DebtPaymentFileID'
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebtPaymentFileDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/debt-payments/files/{id}/download:
+    get:
+      operationId: downloadDebtPaymentFile
+      tags: [Debt Payments]
+      summary: Download a file again
+      description: The stored bytes, checked against their SHA-256 (500 if they differ). Logged with the user's e-mail. Requires the `admin` or `staff` role.
+      security:
+        - EmailAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DebtPaymentFileID'
+      responses:
+        '200':
+          $ref: '#/components/responses/DebtPaymentFile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    EmailAuth:
+      type: apiKey
+      in: header
+      name: X-Email
+      description: |
+        The email address of the user. Requests without this header are treated
+        as the `guest` user.
+
+  parameters:
+    DateQuery:
+      name: date
+      in: query
+      description: A single day, in `YYYY-MM-DD` format. Ignored when `from` is given.
+      schema:
+        type: string
+        format: date
+
+    ListSearchQuery:
+      name: q
+      in: query
+      description: Free-text search; see the endpoint for what it matches.
+      schema:
+        type: string
+
+    PageQuery:
+      name: page
+      in: query
+      description: The 1-based page to return. Defaults to 1.
+      schema:
+        type: integer
+        minimum: 1
+
+    PageSizeQuery:
+      name: pageSize
+      in: query
+      description: The number of rows per page, 1 to 200. Defaults to 50.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+
+    FromQuery:
+      name: from
+      in: query
+      description: Start of the day range, in `YYYY-MM-DD` format. Takes precedence over `date`.
+      schema:
+        type: string
+        format: date
+
+    UntilQuery:
+      name: until
+      in: query
+      description: End (inclusive) of the day range, in `YYYY-MM-DD` format. Only used together with `from`. Defaults to today.
+      schema:
+        type: string
+        format: date
+
+    ToQuery:
+      name: to
+      in: query
+      description: Alias of `until`. Ignored when `until` is given.
+      schema:
+        type: string
+        format: date
+
+    ShiftVmedisID:
+      name: vmedis_id
+      in: path
+      required: true
+      description: The Vmedis ID of the shift.
+      schema:
+        type: integer
+
+    RejectedDrugID:
+      name: id
+      in: path
+      required: true
+      description: The ID of the rejected drug.
+      schema:
+        type: integer
+        minimum: 0
+
+    DebtPaymentFileID:
+      name: id
+      in: path
+      required: true
+      description: The file's ID.
+      schema:
+        type: integer
+
+    PurchaseOrderID:
+      name: id
+      in: path
+      required: true
+      description: The ID of the purchase order.
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    Message:
+      description: Operation accepted or completed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageResponse'
+
+    DebtPaymentFile:
+      description: The upload file, ASCII, CRLF line endings.
+      headers:
+        Content-Disposition:
+          description: '`attachment; filename="OCBC_BIFAST_HUTANG_<yyyymmdd>_<seq>.txt"`'
+          schema:
+            type: string
+        X-File-Id:
+          description: The file's ID.
+          schema:
+            type: integer
+      content:
+        text/plain:
+          schema:
+            type: string
+            format: binary
+
+    DebtPaymentProblems:
+      description: The transfers are not valid; nothing was written.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, problems]
+            properties:
+              error:
+                type: string
+              problems:
+                type: array
+                items:
+                  type: object
+                  required: [index, field, message]
+                  properties:
+                    index:
+                      type: integer
+                      description: The transfer's index in the request, or -1 for the request as a whole.
+                    field:
+                      type: string
+                      example: bankAccount.accountNumber
+                    message:
+                      type: string
+
+    DebtPaymentChangedInvoices:
+      description: Invoices changed in Vmedis since they were chosen.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, changedInvoices]
+            properties:
+              error:
+                type: string
+              changedInvoices:
+                type: array
+                items:
+                  type: object
+                  required: [vmedisId, reason]
+                  properties:
+                    vmedisId:
+                      type: integer
+                    invoiceNumber:
+                      type: string
+                    reason:
+                      type: string
+                      enum: [gone, outstanding_changed, supplier_changed]
+                    expected:
+                      $ref: '#/components/schemas/DecimalAmount'
+                    current:
+                      $ref: '#/components/schemas/DecimalAmount'
+
+    BadRequest:
+      description: Invalid request.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Forbidden:
+      description: The user's role is not allowed to access this endpoint.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    NotFound:
+      description: The requested resource was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Conflict:
+      description: The request conflicts with an operation already in progress.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    NotConfigured:
+      description: Purchase orders are not configured yet (the pharmacy details are empty).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    BadGateway:
+      description: Vmedis failed or could not be reached.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    InternalServerError:
+      description: Internal server error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    SaleLine:
+      type: object
+      description: One line of a sale. Discount, tuslah and embalase are in rupiah.
+      required: [invoiceNumber, idInSale, soldAt, salesman, cashier, drugCode, drugName, batch, amount, unit, unitPrice, discount, tuslah, embalase, total]
+      properties:
+        invoiceNumber: {type: string}
+        idInSale: {type: integer}
+        soldAt: {type: string, format: date-time}
+        salesman: {type: string, description: The Vmedis full name of the salesman; empty when none.}
+        cashier: {type: string, description: The Vmedis username of the cashier.}
+        drugCode: {type: string}
+        drugName: {type: string}
+        batch: {type: string, description: 'Vmedis batch text, e.g. `<batch> (ED : <date>)`.'}
+        amount: {type: number}
+        unit: {type: string}
+        unitPrice: {type: number}
+        discount: {type: number}
+        tuslah: {type: number}
+        embalase: {type: number}
+        total: {type: number}
+
+    SaleLinesResponse:
+      type: object
+      required: [lines]
+      properties:
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/SaleLine'
+
+    SalesAccounts:
+      type: object
+      required: [salesmen, cashiers]
+      properties:
+        salesmen:
+          type: array
+          items: {type: string}
+        cashiers:
+          type: array
+          items: {type: string}
+
+    DumpRunStatus:
+      type: object
+      required: [running, from, until, startedAt, stopRequested, lastSyncedAt, lastRun]
+      properties:
+        running:
+          type: boolean
+        from:
+          type: string
+          format: date
+          nullable: true
+          description: First date the running dump covers. Null when none runs.
+        until:
+          type: string
+          format: date
+          nullable: true
+          description: Last date (inclusive) the running dump covers. Null when none runs.
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the running dump started. Null when none runs.
+        stopRequested:
+          type: boolean
+          description: The running dump was asked to stop and hasn't yet.
+        lastSyncedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            When the dump (scheduled, or on demand over dates up to today)
+            last succeeded. Null when unknown.
+        lastRun:
+          allOf:
+            - $ref: '#/components/schemas/DumpRunResult'
+          nullable: true
+          description: The last finished on-demand dump. Null when none is recorded.
+
+    DumpRunResult:
+      type: object
+      required: [id, from, until, startedAt, finishedAt, outcome]
+      properties:
+        id:
+          type: string
+        from:
+          type: string
+          format: date
+        until:
+          type: string
+          format: date
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        outcome:
+          type: string
+          enum: [succeeded, failed, stopped]
+        error:
+          type: string
+          description: Why a failed dump failed.
+
+    DumpRunConflict:
+      allOf:
+        - $ref: '#/components/schemas/DumpRunStatus'
+        - type: object
+          required: [error]
+          properties:
+            error:
+              type: string
+
+    CreateJournalEntryRequest:
+      type: object
+      required: [date, description, creditAccountCode, debitAccountCode, amount]
+      properties:
+        date:
+          type: string
+          format: date
+        description:
+          type: string
+          maxLength: 500
+          description: The keterangan.
+        creditAccountCode:
+          type: string
+          description: Vmedis account code (akkode), e.g. `111004`.
+          example: '111004'
+        debitAccountCode:
+          type: string
+          example: '610002'
+        amount:
+          type: string
+          description: Positive whole Rupiah as a decimal string.
+          example: '2500000.00'
+
+    CreateJournalEntryResponse:
+      type: object
+      required: [voucherNo, vmedisId, replayed]
+      properties:
+        voucherNo:
+          type: string
+          description: The No. Bukti.
+          example: JRLM2610310001
+        vmedisId:
+          type: integer
+          description: The Vmedis journal ID (jrlid).
+        replayed:
+          type: boolean
+
+    JournalEntriesResponse:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items:
+            type: object
+            required: [vmedisId, voucherNo, time, description, amount, username]
+            properties:
+              vmedisId:
+                type: integer
+              voucherNo:
+                type: string
+              time:
+                type: string
+                format: date-time
+              description:
+                type: string
+              amount:
+                type: string
+              username:
+                type: string
+                description: The Vmedis user the entry is recorded under.
+
+    JournalSearchEntry:
+      type: object
+      required: [vmedisId, voucherNo, time, description, amount, username, status]
+      properties:
+        vmedisId:
+          type: integer
+        voucherNo:
+          type: string
+          description: The No. Bukti.
+        time:
+          type: string
+          format: date-time
+        description:
+          type: string
+          description: The keterangan.
+        amount:
+          type: string
+          description: A decimal string.
+        username:
+          type: string
+          description: The petugas, the Vmedis user the entry is recorded under.
+        status:
+          type: string
+          enum: [active, inactive]
+
+    JournalSearchResponse:
+      type: object
+      required: [entries, total, page, pageSize, from, until]
+      properties:
+        entries:
+          type: array
+          description: Newest recorded first.
+          items:
+            $ref: '#/components/schemas/JournalSearchEntry'
+        total:
+          type: integer
+          description: The number of entries found, on every page.
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        from:
+          type: string
+          format: date
+          description: The first day of the period searched.
+        until:
+          type: string
+          format: date
+          description: The last day of the period searched.
+
+    JournalAccountRef:
+      type: object
+      required: [code, name]
+      properties:
+        code:
+          type: string
+          description: The account code (akkode).
+          example: '111004'
+        name:
+          type: string
+
+    JournalEntryDetail:
+      description: A journal entry with its accounts. `amount` moves from `creditAccount` to `debitAccount`.
+      allOf:
+        - $ref: '#/components/schemas/JournalSearchEntry'
+        - type: object
+          required: [debitAccount, creditAccount, lines]
+          properties:
+            debitAccount:
+              $ref: '#/components/schemas/JournalAccountRef'
+            creditAccount:
+              $ref: '#/components/schemas/JournalAccountRef'
+            lines:
+              type: array
+              description: The entry's debit and credit lines, one per account.
+              items:
+                type: object
+                required: [account, debit, credit]
+                properties:
+                  account:
+                    $ref: '#/components/schemas/JournalAccountRef'
+                  debit:
+                    type: string
+                    description: A decimal string.
+                  credit:
+                    type: string
+                    description: A decimal string.
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          description: A human-readable error message.
+      required: [error]
+
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          description: A human-readable message.
+      required: [message]
+
+    # ----- Auth -----
+
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          description: The email address of the user.
+      required: [email]
+
+    User:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/Role'
+
+    Role:
+      type: string
+      description: The role of a user.
+      enum: [admin, staff, reseller, guest]
+
+    # ----- Drugs -----
+
+    DrugsResponse:
+      type: object
+      properties:
+        drugs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Drug'
+
+    DrugSearchResponse:
+      type: object
+      required: [drugs, total, page, pageSize]
+      properties:
+        drugs:
+          type: array
+          items:
+            $ref: '#/components/schemas/Drug'
+        total:
+          type: integer
+          description: The number of drugs that match, on every page.
+        page:
+          type: integer
+        pageSize:
+          type: integer
+
+    Drug:
+      type: object
+      description: A drug in the inventory.
+      properties:
+        kfaCode:
+          type: string
+          description: The KFA (Kamus Farmasi dan Alat Kesehatan) code of the drug.
+        vmedisCode:
+          type: string
+          description: The Vmedis code of the drug.
+        name:
+          type: string
+        manufacturer:
+          type: string
+        supplier:
+          type: string
+        minimumStock:
+          $ref: '#/components/schemas/Stock'
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/DrugUnit'
+        stocks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Stock'
+        stockUnconvertible:
+          type: boolean
+          description: |
+            Only in a search, and only when true: a unit of the stock or of the
+            minimum stock can't be converted to the drug's smallest unit, so
+            whether it is below the minimum is unknown.
+
+    DrugUnit:
+      type: object
+      description: A unit of a drug.
+      properties:
+        unit:
+          type: string
+        parentUnit:
+          type: string
+        conversionToParentUnit:
+          type: number
+          description: The number of this unit that makes up one parent unit.
+        unitOrder:
+          type: integer
+          description: The order of the unit of the drug. The smallest unit has the lowest order.
+        priceOne:
+          type: number
+          description: The price for common customers.
+        priceTwo:
+          type: number
+          description: The price for medical facilities.
+        priceThree:
+          type: number
+          description: The price for prescription.
+
+    Stock:
+      type: string
+      description: |
+        One instance of stock, encoded as a string in the
+        `<quantity> <unit>` format. The unit can be empty.
+      example: 10 TABLET
+
+    DrugsResponseV2:
+      type: object
+      properties:
+        drugs:
+          type: array
+          items:
+            $ref: '#/components/schemas/DrugV2'
+
+    DrugV2:
+      type: object
+      description: A drug rendered as display-ready sections based on the user's role.
+      properties:
+        vmedisCode:
+          type: string
+        name:
+          type: string
+        sections:
+          type: array
+          items:
+            $ref: '#/components/schemas/Section'
+
+    Section:
+      type: object
+      properties:
+        title:
+          type: string
+          example: Harga Normal
+        rows:
+          type: array
+          items:
+            type: string
+
+    DrugsColumnsResponseV2:
+      type: object
+      description: GET /api/v2/drugs?format=columns.
+      required: [priceColumns, drugs]
+      properties:
+        priceColumns:
+          type: array
+          description: The price columns the role may see, in order.
+          items:
+            type: string
+          example: [Harga Normal, Harga Diskon]
+        drugs:
+          type: array
+          items:
+            $ref: '#/components/schemas/DrugColumnsV2'
+
+    DrugColumnsV2:
+      type: object
+      required: [vmedisCode, name, prices, stock, details]
+      properties:
+        vmedisCode:
+          type: string
+        name:
+          type: string
+        prices:
+          type: array
+          description: One entry per unit, smallest unit first.
+          items:
+            $ref: '#/components/schemas/UnitPrices'
+        stock:
+          $ref: '#/components/schemas/DrugStock'
+        details:
+          type: array
+          description: Extra lines for admin and staff (Stok Minimum, Kode Obat Vmedis). Empty for other roles.
+          items:
+            $ref: '#/components/schemas/LabeledValue'
+
+    UnitPrices:
+      type: object
+      required: [unit, unitDetail, values]
+      properties:
+        unit:
+          type: string
+          example: Box
+        unitDetail:
+          type: string
+          description: What the unit holds. Empty for the smallest unit shown.
+          example: isi 10 Strip
+        values:
+          type: array
+          description: One display-ready price per item of `priceColumns`, in the same order.
+          items:
+            type: string
+          example: [Rp 95.000, Rp 90.000]
+
+    DrugStock:
+      type: object
+      required: [text, tone]
+      properties:
+        text:
+          type: string
+          example: 3 Box 4 Strip
+        tone:
+          type: string
+          enum: [normal, danger]
+          description: '`danger` when the drug is out of stock; the text is then "Stok habis".'
+
+    # ----- Sales -----
+
+    SalesResponse:
+      type: object
+      properties:
+        sales:
+          type: array
+          items:
+            $ref: '#/components/schemas/Sale'
+
+    Sale:
+      type: object
+      properties:
+        vmedisId:
+          type: integer
+        soldAt:
+          type: string
+          format: date-time
+        invoiceNumber:
+          type: string
+        patientName:
+          type: string
+        doctor:
+          type: string
+        salesman:
+          type: string
+        payment:
+          type: string
+        total:
+          type: number
+        saleUnits:
+          type: array
+          items:
+            $ref: '#/components/schemas/SaleUnit'
+
+    SaleUnit:
+      type: object
+      properties:
+        idInSale:
+          type: integer
+        drugCode:
+          type: string
+        drugName:
+          type: string
+        batch:
+          type: string
+        amount:
+          type: number
+        unit:
+          type: string
+        unitPrice:
+          type: number
+        priceCategory:
+          type: string
+        discount:
+          type: number
+        tuslah:
+          type: number
+        embalase:
+          type: number
+        total:
+          type: number
+
+    SoldDrugsResponse:
+      type: object
+      properties:
+        drugs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SoldDrug'
+
+    SoldDrug:
+      type: object
+      description: A sold drug.
+      properties:
+        drug:
+          $ref: '#/components/schemas/Drug'
+        occurrences:
+          type: integer
+          description: The number of sales that include this drug.
+        totalAmount:
+          type: number
+          description: The total amount sold.
+
+    StatisticsResponse:
+      type: object
+      properties:
+        history:
+          type: array
+          description: The raw history of pulled sales statistics.
+          items:
+            $ref: '#/components/schemas/Statistics'
+        dailyHistory:
+          type: array
+          description: The history aggregated per day.
+          items:
+            $ref: '#/components/schemas/Statistics'
+
+    Statistics:
+      type: object
+      properties:
+        pulledAt:
+          type: string
+          format: date-time
+        totalSales:
+          type: number
+        numberOfSales:
+          type: integer
+
+    StatisticsSensorsResponse:
+      type: object
+      description: Response for creating Home Assistant sensors based on sale statistics.
+      properties:
+        today:
+          $ref: '#/components/schemas/StatisticsSensor'
+        yesterday:
+          $ref: '#/components/schemas/StatisticsSensor'
+
+    StatisticsSensor:
+      type: object
+      properties:
+        dateString:
+          type: string
+          description: The formatted date of the statistics.
+        totalSales:
+          type: string
+          description: The total sales, formatted in Rupiah.
+          example: Rp1.234.567
+        updatedAt:
+          type: string
+          description: The formatted time the statistics were last updated.
+
+    # ----- Procurements -----
+
+    DumpProcurementsRequest:
+      type: object
+      description: When either date is missing, the range defaults to the last 14 days.
+      properties:
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+
+    RecommendationsResponse:
+      type: object
+      properties:
+        recommendations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Recommendation'
+        computedAt:
+          type: string
+          format: date-time
+
+    RecommendationsSearchResponse:
+      type: object
+      required: [recommendations, computedAt, total, page, pageSize]
+      properties:
+        recommendations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Recommendation'
+        computedAt:
+          type: string
+          format: date-time
+        total:
+          type: integer
+          description: The number of recommendations that match, on every page.
+        page:
+          type: integer
+        pageSize:
+          type: integer
+
+    RecommendationStatusResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [IDLE, GENERATING]
+          description: |
+            Whether procurement recommendations are currently being generated.
+            `GENERATING` means a generation is in progress; `IDLE` means none is running.
+
+    Recommendation:
+      type: object
+      description: A procurement recommendation for a drug.
+      properties:
+        drug:
+          $ref: '#/components/schemas/Drug'
+        stock:
+          $ref: '#/components/schemas/Stock'
+        fromSupplier:
+          type: string
+        procurement:
+          $ref: '#/components/schemas/Stock'
+        alternatives:
+          type: array
+          items:
+            $ref: '#/components/schemas/Stock'
+
+    InvoiceCalculatorsResponse:
+      type: object
+      properties:
+        calculators:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceCalculator'
+
+    InvoiceCalculator:
+      type: object
+      description: An invoice calculator for a supplier.
+      properties:
+        supplier:
+          type: string
+        shouldRound:
+          type: boolean
+        components:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceComponent'
+
+    InvoiceComponent:
+      type: object
+      description: An invoice component.
+      properties:
+        name:
+          type: string
+        multiplier:
+          type: number
+
+    # ----- Stock Opnames -----
+
+    PurchaseOrderOptionsResponse:
+      type: object
+      properties:
+        templates:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseOrderTemplate'
+        signer:
+          $ref: '#/components/schemas/PurchaseOrderSigner'
+        vmedisSupplierPageUrl:
+          type: string
+          description: The Vmedis page where suppliers are edited. Vmedis has no page per supplier.
+        vmedisDrugPageUrl:
+          type: string
+          description: The Vmedis page where drugs (Data Obat) are edited. Vmedis has no page per drug.
+      required: [templates, signer, vmedisSupplierPageUrl, vmedisDrugPageUrl]
+
+    PurchaseOrderTemplate:
+      type: object
+      properties:
+        id:
+          type: string
+          example: reguler
+        name:
+          type: string
+          example: Surat Pesanan Reguler
+        description:
+          type: string
+        itemFields:
+          type: string
+          enum: [basic, controlled]
+          description: |
+            `basic`: a drug name and a free-text quantity. `controlled`: also
+            zat aktif and bentuk & kekuatan from Vmedis, kemasan terkecil, a
+            whole-number quantity with its words, and an optional note.
+        signatureMode:
+          type: string
+          enum: [optional, wet]
+          description: |
+            `optional`: the pharmacist's signature block is printed only when
+            asked. `wet`: always printed, with space for a wet signature.
+      required: [id, name, description, itemFields, signatureMode]
+
+    PurchaseOrderItemDetailsResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseOrderItemDetails'
+      required: [items]
+
+    PurchaseOrderItemDetails:
+      type: object
+      properties:
+        drugVmedisCode:
+          type: string
+        found:
+          type: boolean
+          description: False when the drug is not in the synced Vmedis drugs.
+        activeIngredient:
+          type: string
+          nullable: true
+          description: The drug's Zat Aktif Prekursor in Vmedis, else its Kandungan. Null when both are empty.
+        dosageFormStrength:
+          type: string
+          nullable: true
+          description: The drug's Kemasan / Bentuk Sediaan in Vmedis. Null when empty.
+        units:
+          type: array
+          description: The drug's units, from the smallest.
+          items:
+            type: object
+            properties:
+              unit:
+                type: string
+              parentUnit:
+                type: string
+                description: The next smaller unit, empty for the smallest.
+              conversionToParentUnit:
+                type: number
+                description: How many of the parent unit make one of this unit.
+            required: [unit, parentUnit, conversionToParentUnit]
+        vmedisGolongan:
+          type: string
+          nullable: true
+        classMatches:
+          type: boolean
+          nullable: true
+          description: |
+            Whether the golongan is the template's drug class. Null when the
+            golongan is not a drug class (e.g. a shelf) or the template is for
+            any drug.
+        missingInVmedis:
+          type: array
+          items:
+            type: string
+            enum: [activeIngredient, dosageFormStrength]
+      required: [drugVmedisCode, found, activeIngredient, dosageFormStrength, units, vmedisGolongan, classMatches, missingInVmedis]
+
+    PurchaseOrderCancellation:
+      type: object
+      properties:
+        cancelledAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+        cancelledByEmployee:
+          $ref: '#/components/schemas/PurchaseOrderEmployee'
+        cancelledByEmail:
+          type: string
+          description: The login account that cancelled the purchase order.
+      required: [cancelledAt, reason, cancelledByEmployee, cancelledByEmail]
+
+    PurchaseOrderSigner:
+      type: object
+      description: The pharmacist who signs purchase orders (Apoteker Penanggung Jawab).
+      properties:
+        name:
+          type: string
+          description: The name without the "apt." title.
+        licenseNumber:
+          type: string
+          description: The pharmacist's SIPA.
+      required: [name, licenseNumber]
+
+    PurchaseOrderEmployee:
+      type: object
+      description: An HRIS employee.
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+      required: [id, name]
+
+    CreatePurchaseOrderRequest:
+      type: object
+      properties:
+        idempotencyKey:
+          type: string
+          maxLength: 100
+          description: Identifies the create attempt; a retry with the same key returns the first result.
+        templateId:
+          type: string
+        supplierVmedisId:
+          type: integer
+        includePharmacistSignature:
+          type: boolean
+        createdByEmployee:
+          $ref: '#/components/schemas/PurchaseOrderEmployee'
+        items:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/CreatePurchaseOrderItem'
+      required: [templateId, supplierVmedisId, includePharmacistSignature, createdByEmployee, items]
+
+    CreatePurchaseOrderItem:
+      type: object
+      properties:
+        drugVmedisCode:
+          type: string
+          nullable: true
+          description: Null for drugs added by hand that are not in Vmedis.
+        drugName:
+          type: string
+          maxLength: 200
+        quantity:
+          type: string
+          maxLength: 50
+          description: The quantity as typed, e.g. "10 Box"; a whole number on controlled templates.
+        smallestPackage:
+          type: string
+          maxLength: 100
+          description: Kemasan terkecil, e.g. "Box @ 10 Strip". Required on controlled templates, ignored on others.
+        note:
+          type: string
+          nullable: true
+          maxLength: 100
+          description: Keterangan. Controlled templates only.
+      required: [drugName, quantity]
+
+    CreatePurchaseOrderResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+        number:
+          type: string
+          example: 001/SP-REG/AAF/XI/2026
+        createdAt:
+          type: string
+          format: date-time
+        replayed:
+          type: boolean
+          description: True when this is the purchase order an earlier request with the same idempotency key created.
+      required: [id, number, createdAt, replayed]
+
+    PurchaseOrderValidationError:
+      type: object
+      properties:
+        error:
+          type: string
+        invalidItems:
+          type: array
+          items:
+            type: integer
+          description: Indexes of the invalid items.
+      required: [error]
+
+    PurchaseOrdersResponse:
+      type: object
+      properties:
+        purchaseOrders:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseOrderSummary'
+        total:
+          type: integer
+        page:
+          type: integer
+        pageSize:
+          type: integer
+      required: [purchaseOrders, total, page, pageSize]
+
+    PurchaseOrderSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        number:
+          type: string
+        templateId:
+          type: string
+        templateName:
+          type: string
+        templateItemFields:
+          type: string
+          enum: [basic, controlled]
+        status:
+          type: string
+          enum: [active, cancelled]
+        supplier:
+          type: object
+          properties:
+            vmedisId:
+              type: integer
+            name:
+              type: string
+          required: [vmedisId, name]
+        itemCount:
+          type: integer
+        includePharmacistSignature:
+          type: boolean
+        createdByEmployee:
+          $ref: '#/components/schemas/PurchaseOrderEmployee'
+        createdByEmail:
+          type: string
+          description: The login account that created the purchase order.
+        createdAt:
+          type: string
+          format: date-time
+        cancellation:
+          allOf:
+            - $ref: '#/components/schemas/PurchaseOrderCancellation'
+          nullable: true
+          description: Null unless the purchase order is cancelled.
+      required: [id, number, templateId, templateName, templateItemFields, status, supplier, itemCount, includePharmacistSignature, createdByEmployee, createdByEmail, createdAt, cancellation]
+
+    PurchaseOrderDetail:
+      allOf:
+        - $ref: '#/components/schemas/PurchaseOrderSummary'
+        - type: object
+          properties:
+            supplier:
+              type: object
+              description: The supplier as it was when the purchase order was created.
+              properties:
+                vmedisId:
+                  type: integer
+                name:
+                  type: string
+                address:
+                  type: string
+                city:
+                  type: string
+                phone:
+                  type: string
+              required: [vmedisId, name, address, city, phone]
+            signer:
+              allOf:
+                - $ref: '#/components/schemas/PurchaseOrderSigner'
+              nullable: true
+              description: Null when the pharmacist signature is not included.
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/PurchaseOrderItem'
+          required: [signer, items]
+
+    PurchaseOrderItem:
+      type: object
+      properties:
+        position:
+          type: integer
+          description: 1-based order on the letter.
+        drugVmedisCode:
+          type: string
+          nullable: true
+        drugName:
+          type: string
+        quantity:
+          type: string
+        activeIngredient:
+          type: string
+          nullable: true
+          description: Snapshot of the zat aktif from Vmedis. Controlled templates only.
+        dosageFormStrength:
+          type: string
+          nullable: true
+          description: Snapshot of the bentuk & kekuatan from Vmedis. Controlled templates only.
+        smallestPackage:
+          type: string
+          nullable: true
+        quantityWords:
+          type: string
+          nullable: true
+          description: The quantity in Indonesian words. Controlled templates only.
+        note:
+          type: string
+          nullable: true
+      required: [position, drugVmedisCode, drugName, quantity, activeIngredient, dosageFormStrength, smallestPackage, quantityWords, note]
+
+    PurchaseOrderCreatorsResponse:
+      type: object
+      properties:
+        creators:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseOrderEmployee'
+      required: [creators]
+
+    StockOpnamesResponse:
+      type: object
+      properties:
+        stockOpnames:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockOpname'
+
+    StockOpname:
+      type: object
+      description: A stock opname (physical stock count) of one drug batch.
+      properties:
+        vmedisId:
+          type: string
+        date:
+          type: string
+          format: date
+        drugCode:
+          type: string
+        drugName:
+          type: string
+        batchCode:
+          type: string
+        unit:
+          type: string
+        initialQuantity:
+          type: number
+        realQuantity:
+          type: number
+        quantityDifference:
+          type: number
+        hppDifference:
+          type: number
+          description: The difference in cost of goods sold (HPP).
+        salePriceDifference:
+          type: number
+        notes:
+          type: string
+
+    CompactedStockOpnamesResponse:
+      type: object
+      properties:
+        stockOpnames:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompactedStockOpname'
+
+    CompactedStockOpname:
+      type: object
+      description: Stock opnames of one drug on one day, compacted across batches.
+      properties:
+        date:
+          type: string
+          format: date
+        drugCode:
+          type: string
+        drugName:
+          type: string
+        unit:
+          type: string
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockChange'
+        quantityDifference:
+          type: number
+        hppDifference:
+          type: number
+          description: The difference in cost of goods sold (HPP).
+        salePriceDifference:
+          type: number
+
+    SummariesResponse:
+      type: object
+      properties:
+        summaries:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockOpnameSummary'
+
+    StockOpnameSummary:
+      type: object
+      description: A per-drug summary of stock opnames.
+      properties:
+        drugCode:
+          type: string
+        drugName:
+          type: string
+        unit:
+          type: string
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockChange'
+        quantityDifference:
+          type: number
+        hppDifference:
+          type: number
+          description: The difference in cost of goods sold (HPP).
+        salePriceDifference:
+          type: number
+
+    StockChange:
+      type: object
+      properties:
+        batchCode:
+          type: string
+        initialQuantity:
+          type: number
+        realQuantity:
+          type: number
+
+    # ----- Rejected drugs -----
+
+    RejectedDrugResponse:
+      type: object
+      properties:
+        rejectedDrug:
+          $ref: '#/components/schemas/RejectedDrug'
+
+    RejectedDrug:
+      type: object
+      description: A drug that was asked by a customer but is not sold (yet).
+      properties:
+        id:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        drugName:
+          type: string
+        resolution:
+          $ref: '#/components/schemas/RejectedDrugResolution'
+        resolutionNotes:
+          type: string
+        resolvedAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          description: The email of the user who created the entry.
+        resolvedBy:
+          type: string
+          description: The email of the user who resolved the entry.
+
+    RejectedDrugResolution:
+      type: string
+      description: The resolution of a rejected drug.
+      enum: [UNRESOLVED, ORDERED, STOCKED, SUBSTITUTED, WILL_NOT_STOCK]
+
+    CreateRejectedDrugRequest:
+      type: object
+      properties:
+        drugName:
+          type: string
+      required: [drugName]
+
+    UpdateRejectedDrugRequest:
+      type: object
+      description: Omitted (null) fields are left unchanged.
+      properties:
+        drugName:
+          type: string
+          nullable: true
+        resolution:
+          type: string
+          description: The resolution of a rejected drug.
+          enum: [UNRESOLVED, ORDERED, STOCKED, SUBSTITUTED, WILL_NOT_STOCK]
+          nullable: true
+        resolutionNotes:
+          type: string
+          nullable: true
+
+    # ----- Vmedis tokens -----
+
+    InsertTokenRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          description: The Vmedis session token.
+      required: [token]
+
+    TokenRefreshStatusResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          description: Whether a token refresh is currently in progress.
+          enum: [IDLE, REFRESHING]
+      required: [status]
+
+    # ----- Shifts -----
+
+    DumpShiftRequest:
+      type: object
+      description: The time range to dump. Defaults to today when empty.
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+
+    ShiftDumpStatusResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [IDLE, DUMPING]
+          description: |
+            Whether a shift dump is currently in progress.
+            `DUMPING` means a dump is running; `IDLE` means none is running.
+
+    # ----- Suppliers -----
+
+    SuppliersResponse:
+      type: object
+      properties:
+        suppliers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Supplier'
+      required: [suppliers]
+
+    SuppliersSearchResponse:
+      type: object
+      required: [suppliers, total, page, pageSize]
+      properties:
+        suppliers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Supplier'
+        total:
+          type: integer
+          description: The number of suppliers that match, on every page.
+        page:
+          type: integer
+        pageSize:
+          type: integer
+
+    Supplier:
+      type: object
+      description: A supplier the pharmacy procures drugs from.
+      properties:
+        vmedisId:
+          type: integer
+          description: The ID of the supplier in Vmedis.
+        code:
+          type: string
+        name:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        phone:
+          type: string
+        mobilePhone:
+          type: string
+        bankAccountNumber:
+          type: string
+        taxNumber:
+          type: string
+          description: The supplier's NPWP.
+        active:
+          type: boolean
+        leadTimeDays:
+          type: integer
+        rating:
+          type: number
+        updatedAt:
+          type: string
+          format: date-time
+          description: When the supplier was last synced from Vmedis.
+
+    SupplierDumpStatusResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [IDLE, DUMPING]
+          description: |
+            Whether a supplier dump is currently in progress.
+            `DUMPING` means a dump is running; `IDLE` means none is running.
+
+    # ----- Generic display components (cui) -----
+
+    Table:
+      type: object
+      description: A generic display-ready table.
+      properties:
+        header:
+          type: array
+          items:
+            type: string
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/TableRow'
+        footer:
+          type: array
+          description: |
+            A summary row rendered below the rows, e.g. the totals of the
+            numeric columns. Omitted when the table has no summary.
+          items:
+            type: string
+        align:
+          type: array
+          description: |
+            The alignment of each column, by index. Omitted when every column
+            is left-aligned.
+          items:
+            type: string
+            enum: [left, right]
+
+    TableRow:
+      type: object
+      properties:
+        id:
+          type: string
+        columns:
+          type: array
+          items:
+            type: string
+
+    Form:
+      type: object
+      description: |
+        A display-ready input form for creating or updating a resource.
+        Field IDs match the JSON field names expected by the corresponding
+        write endpoint, so a filled form can be submitted as-is.
+      properties:
+        title:
+          type: string
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/FormField'
+
+    FormField:
+      type: object
+      properties:
+        id:
+          type: string
+          description: The JSON field name to use when submitting the field's value.
+        label:
+          type: string
+        type:
+          type: string
+          enum: [TEXT, TEXTAREA, SELECT]
+        value:
+          type: string
+          description: The raw current value of the field, used to prefill the input.
+        options:
+          type: array
+          description: The selectable values of a `SELECT` field.
+          items:
+            $ref: '#/components/schemas/Option'
+        required:
+          type: boolean
+
+    Options:
+      type: object
+      description: A standalone list of selectable options, e.g. for filter dropdowns.
+      properties:
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/Option'
+
+    FilteredList:
+      type: object
+      description: |
+        One page of a searchable, filterable list, with figures computed over
+        every matching record, not only the page.
+      properties:
+        summary:
+          type: array
+          items:
+            $ref: '#/components/schemas/Stat'
+        table:
+          $ref: '#/components/schemas/Table'
+        filters:
+          type: array
+          items:
+            $ref: '#/components/schemas/Filter'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+        lastUpdatedAt:
+          type: string
+          format: date-time
+          description: When the data was last dumped from Vmedis. Omitted when unknown.
+        stale:
+          type: boolean
+          description: |
+            True when the list covers today and the last dump is older than
+            expected, so recent records may be missing.
+
+    Stat:
+      type: object
+      description: A single figure shown as a card.
+      properties:
+        label:
+          type: string
+        value:
+          type: string
+        sub:
+          type: string
+          description: A short line under the value. Omitted when empty.
+
+    Filter:
+      type: object
+      description: |
+        A multi-select filter. `id` is the query parameter its selected values
+        are sent in, once per value.
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/Option'
+
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        total:
+          type: integer
+          description: The number of matching records across all pages.
+
+    Record:
+      type: object
+      description: |
+        The detail of one record, e.g. an invoice: header values, its lines,
+        and a breakdown of its total.
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        date:
+          type: string
+          format: date
+          description: The record's date, e.g. to link to other pages.
+        meta:
+          type: array
+          items:
+            $ref: '#/components/schemas/LabeledValue'
+        items:
+          $ref: '#/components/schemas/Table'
+        totals:
+          type: array
+          items:
+            $ref: '#/components/schemas/LabeledValue'
+
+    LabeledValue:
+      type: object
+      properties:
+        label:
+          type: string
+        value:
+          type: string
+        emphasis:
+          type: boolean
+          description: Marks the value to stand out, e.g. a grand total.
+
+    Option:
+      type: object
+      description: A raw value with its human-friendly label.
+      properties:
+        value:
+          type: string
+        label:
+          type: string
+
+    DecimalAmount:
+      type: string
+      description: An amount of rupiah as a decimal string.
+      example: '1400000.40'
+
+    BankAccountInput:
+      type: object
+      required: [bankBIC, accountNumber, accountName]
+      properties:
+        bankBIC:
+          type: string
+          description: A BIC from the bank participants. OCBC accounts (NISPIDJA, SYONIDJ1) are paid by Internal Fund Transfer (IFT), with no BI-FAST cap.
+        accountNumber:
+          type: string
+          pattern: '^[0-9]{1,19}$'
+        accountName:
+          type: string
+          description: Letters, digits, space and `. , / - '`, at most 100. Stored upper-cased.
+
+    BankAccount:
+      type: object
+      required: [bankBIC, bankName, accountNumber, accountName]
+      properties:
+        bankBIC:
+          type: string
+        bankName:
+          type: string
+        accountNumber:
+          type: string
+        accountName:
+          type: string
+
+    SupplierRef:
+      type: object
+      required: [vmedisId, name]
+      properties:
+        vmedisId:
+          type: integer
+        name:
+          type: string
+
+    Debt:
+      type: object
+      required: [vmedisId, invoiceNumber, poNumber, invoiceDate, supplier, debtTotal, paidTotal, returnTotal, outstanding, inEarlierFiles]
+      properties:
+        vmedisId:
+          type: integer
+          description: The debt's ID in Vmedis (hutoid).
+        invoiceNumber:
+          type: string
+        poNumber:
+          type: string
+        invoiceDate:
+          type: string
+          format: date-time
+        supplier:
+          $ref: '#/components/schemas/SupplierRef'
+        debtTotal:
+          $ref: '#/components/schemas/DecimalAmount'
+        paidTotal:
+          $ref: '#/components/schemas/DecimalAmount'
+        returnTotal:
+          $ref: '#/components/schemas/DecimalAmount'
+        outstanding:
+          $ref: '#/components/schemas/DecimalAmount'
+        inEarlierFiles:
+          type: array
+          description: Files that already paid this invoice, oldest first.
+          items:
+            type: object
+            required: [fileId, filename, createdAt]
+            properties:
+              fileId:
+                type: integer
+              filename:
+                type: string
+              createdAt:
+                type: string
+                format: date-time
+
+    DebtsResponse:
+      type: object
+      required: [fetchedAt, debts, suppliers, remarkMaxLen, configured, debitAccountNo]
+      properties:
+        fetchedAt:
+          type: string
+          format: date-time
+        debts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Debt'
+        suppliers:
+          type: array
+          items:
+            type: object
+            required: [vmedisId, name, bankAccount, vmedisAccountHint, accountChangedSinceLastFile]
+            properties:
+              vmedisId:
+                type: integer
+              name:
+                type: string
+              bankAccount:
+                allOf:
+                  - $ref: '#/components/schemas/BankAccount'
+                nullable: true
+              vmedisAccountHint:
+                type: string
+                description: Vmedis' free-text account number (supnorek).
+              accountChangedSinceLastFile:
+                type: boolean
+                description: The saved account differs from the saved account the supplier was last paid to.
+        remarkMaxLen:
+          type: integer
+        configured:
+          type: boolean
+          description: False while the OCBC settings are not set.
+        debitAccountNo:
+          type: string
+          description: The OCBC account paying, empty while not configured.
+
+    DebtPaymentPreview:
+      type: object
+      required: [fetchedAt, transfers, remarkMaxLen]
+      properties:
+        fetchedAt:
+          type: string
+          format: date-time
+        remarkMaxLen:
+          type: integer
+        transfers:
+          type: array
+          items:
+            type: object
+            required: [supplier, invoices, outstandingTotal, amount, defaultRemark, bankAccount, vmedisAccountHint, accountChangedSinceLastFile]
+            properties:
+              supplier:
+                $ref: '#/components/schemas/SupplierRef'
+              invoices:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Debt'
+              outstandingTotal:
+                $ref: '#/components/schemas/DecimalAmount'
+              amount:
+                $ref: '#/components/schemas/DecimalAmount'
+              defaultRemark:
+                type: string
+                description: As it will be written to the file.
+              bankAccount:
+                allOf:
+                  - $ref: '#/components/schemas/BankAccount'
+                nullable: true
+              vmedisAccountHint:
+                type: string
+              accountChangedSinceLastFile:
+                type: boolean
+
+    CreateDebtPaymentFileRequest:
+      type: object
+      required: [requestId, transfers]
+      properties:
+        requestId:
+          type: string
+          maxLength: 100
+          description: Chosen once per attempt; a retry with the same ID returns the same file.
+        valueDate:
+          type: string
+          format: date
+          description: The transfer date, today (WIB) to 60 days ahead. Defaults to today.
+        transfers:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [amount, remark]
+            properties:
+              supplierVmedisId:
+                type: integer
+                description: Required unless `manual`.
+              manual:
+                type: boolean
+                description: A transfer not paying Vmedis invoices.
+              payeeId:
+                type: integer
+                description: A saved payee of a manual transfer without a supplier, paid to its saved account unless `bankAccount` is set (for this transfer only). Its saved name is used; `payeeName` is ignored.
+              payeeName:
+                type: string
+                description: The payee of a manual transfer without a supplier or saved payee.
+              invoices:
+                type: array
+                description: The invoices paid, with the outstanding amount the operator saw. Empty for a manual transfer.
+                items:
+                  type: object
+                  required: [vmedisId, outstanding]
+                  properties:
+                    vmedisId:
+                      type: integer
+                    outstanding:
+                      $ref: '#/components/schemas/DecimalAmount'
+              amount:
+                $ref: '#/components/schemas/DecimalAmount'
+              remark:
+                type: string
+                description: Upper-cased; characters other than A-Z 0-9 space `, . / - '` are dropped. At most `remarkMaxLen` after that.
+              bankAccount:
+                $ref: '#/components/schemas/BankAccountInput'
+              saveBankAccount:
+                type: boolean
+                description: Save `bankAccount` as the supplier's account; otherwise it is used for this transfer only. Saved payees are saved with `POST /payees` instead.
+
+    DebtPaymentFileSummary:
+      type: object
+      required: [id, filename, createdAt, createdByEmail, valueDate, transferCount, invoiceCount, total, payees]
+      properties:
+        id:
+          type: integer
+        filename:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        createdByEmail:
+          type: string
+        valueDate:
+          type: string
+          format: date
+        transferCount:
+          type: integer
+        invoiceCount:
+          type: integer
+        total:
+          $ref: '#/components/schemas/DecimalAmount'
+        payees:
+          type: array
+          items:
+            type: string
+
+    DebtPaymentFileDetail:
+      allOf:
+        - $ref: '#/components/schemas/DebtPaymentFileSummary'
+        - type: object
+          required: [sha256, transfers]
+          properties:
+            sha256:
+              type: string
+            transfers:
+              type: array
+              items:
+                type: object
+                required: [position, customerRef, supplier, payeeId, manual, payeeName, bankAccount, accountSource, amount, outstandingTotal, remark, amountEdited, remarkEdited, invoices]
+                properties:
+                  position:
+                    type: integer
+                  customerRef:
+                    type: string
+                  supplier:
+                    allOf:
+                      - $ref: '#/components/schemas/SupplierRef'
+                    nullable: true
+                  payeeId:
+                    type: integer
+                    nullable: true
+                    description: The saved payee of a manual transfer, or null.
+                  manual:
+                    type: boolean
+                  payeeName:
+                    type: string
+                  bankAccount:
+                    $ref: '#/components/schemas/BankAccount'
+                  accountSource:
+                    type: string
+                    enum: [saved, one_time, manual]
+                    description: '`saved`: the supplier''s or saved payee''s saved account; `one_time`: typed for this transfer only; `manual`: a payee typed for this transfer only.'
+                  amount:
+                    $ref: '#/components/schemas/DecimalAmount'
+                  outstandingTotal:
+                    $ref: '#/components/schemas/DecimalAmount'
+                  remark:
+                    type: string
+                  amountEdited:
+                    type: boolean
+                  remarkEdited:
+                    type: boolean
+                  invoices:
+                    type: array
+                    items:
+                      type: object
+                      required: [vmedisId, invoiceNumber, invoiceDate, debtTotal, outstanding]
+                      properties:
+                        vmedisId:
+                          type: integer
+                        invoiceNumber:
+                          type: string
+                        invoiceDate:
+                          type: string
+                          format: date-time
+                        debtTotal:
+                          $ref: '#/components/schemas/DecimalAmount'
+                        outstanding:
+                          $ref: '#/components/schemas/DecimalAmount'
+
+    DebtPaymentPayeeInput:
+      type: object
+      required: [name, bankAccount]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          description: Unique, ignoring case.
+        bankAccount:
+          $ref: '#/components/schemas/BankAccountInput'
+
+    DebtPaymentPayee:
+      type: object
+      required: [id, name, bankAccount, createdAt, updatedAt, updatedByEmail]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        bankAccount:
+          $ref: '#/components/schemas/BankAccount'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        updatedByEmail:
+          type: string
+
+    DebtPaymentPayeeState:
+      type: object
+      required: [name, bankAccount]
+      properties:
+        name:
+          type: string
+        bankAccount:
+          $ref: '#/components/schemas/BankAccount'
+
+    DebtPaymentPayeeChange:
+      type: object
+      required: [changedAt, changedByEmail, old, new]
+      properties:
+        changedAt:
+          type: string
+          format: date-time
+        changedByEmail:
+          type: string
+        old:
+          description: Null when the payee was created.
+          allOf:
+            - $ref: '#/components/schemas/DebtPaymentPayeeState'
+          nullable: true
+        new:
+          description: Null when the payee was deleted.
+          allOf:
+            - $ref: '#/components/schemas/DebtPaymentPayeeState'
+          nullable: true
+
+    SavedSupplierBankAccount:
+      type: object
+      required: [supplierVmedisId, bankAccount, updatedByEmail, updatedAt]
+      properties:
+        supplierVmedisId:
+          type: integer
+          description: The supplier's ID in Vmedis.
+        bankAccount:
+          $ref: '#/components/schemas/BankAccount'
+        updatedByEmail:
+          type: string
+          description: Who made the last change.
+        updatedAt:
+          type: string
+          format: date-time
+
+    SupplierBankAccountResponse:
+      type: object
+      required: [supplier, bankAccount, vmedisAccountHint, changes]
+      properties:
+        supplier:
+          $ref: '#/components/schemas/SupplierRef'
+        bankAccount:
+          allOf:
+            - $ref: '#/components/schemas/BankAccount'
+          nullable: true
+        vmedisAccountHint:
+          type: string
+        changes:
+          type: array
+          description: Newest first.
+          items:
+            type: object
+            required: [changedAt, changedByEmail, old, new, fileId]
+            properties:
+              changedAt:
+                type: string
+                format: date-time
+              changedByEmail:
+                type: string
+              old:
+                allOf:
+                  - $ref: '#/components/schemas/BankAccount'
+                nullable: true
+              new:
+                $ref: '#/components/schemas/BankAccount'
+              fileId:
+                type: integer
+                nullable: true
+                description: The file whose creation saved it.

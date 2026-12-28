@@ -38,6 +38,21 @@ type Config struct {
 	// VmedisProxyURL is vmedis-proxy-api's /api base, e.g.
 	// http://backend-server.vmedis/api. Roles and drugs come from it.
 	VmedisProxyURL string `mapstructure:"vmedis_proxy_url"`
+	// HRISProxyURL is apotek-hris's /api base, e.g.
+	// http://backend-server.apotek-hris/api. Employees, attendance and
+	// salaries come from it.
+	HRISProxyURL string `mapstructure:"hris_proxy_url"`
+
+	// PayrollTools switches on salary, journal and bank data (FR-23): the
+	// payroll tools, and those fields in other tools, for connections with
+	// apotek.payroll. Off by default; off, the connect page still offers the
+	// permission, so nobody has to reconnect when it's switched on.
+	PayrollTools bool `mapstructure:"payroll_tools"`
+	// JournalsNeedPayroll makes search_journals and get_journal need
+	// apotek.payroll, because entries for posted salaries carry the amounts.
+	// On by default. Off, every read connection can search journals, but
+	// still only while PayrollTools is on.
+	JournalsNeedPayroll bool `mapstructure:"journals_need_payroll"`
 }
 
 // MCPURL is the MCP endpoint, which is also the OAuth resource identifier.
@@ -48,6 +63,9 @@ func Load(files []string) (Config, error) {
 	v.SetDefault("public_addr", ":8080")
 	v.SetDefault("internal_addr", ":8081")
 	v.SetDefault("vmedis_proxy_url", "http://backend-server.vmedis/api")
+	v.SetDefault("hris_proxy_url", "http://backend-server.apotek-hris/api")
+	v.SetDefault("payroll_tools", false)
+	v.SetDefault("journals_need_payroll", true)
 
 	v.SetEnvPrefix("APOTEK_MCP")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
@@ -77,6 +95,7 @@ func Load(files []string) (Config, error) {
 	c.PublicURL = strings.TrimRight(c.PublicURL, "/")
 	c.DashboardURL = strings.TrimRight(c.DashboardURL, "/")
 	c.VmedisProxyURL = strings.TrimRight(c.VmedisProxyURL, "/")
+	c.HRISProxyURL = strings.TrimRight(c.HRISProxyURL, "/")
 	return c, nil
 }
 
@@ -101,6 +120,9 @@ func (c Config) ValidateServe() error {
 	}
 	if c.VmedisProxyURL == "" {
 		errs = append(errs, errors.New("vmedis_proxy_url is required"))
+	}
+	if c.HRISProxyURL == "" {
+		errs = append(errs, errors.New("hris_proxy_url is required"))
 	}
 	return errors.Join(errs...)
 }

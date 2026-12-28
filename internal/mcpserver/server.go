@@ -55,10 +55,21 @@ type Server struct {
 	roles    auth.Checker
 	tools    []Tool
 	now      func() time.Time
+	// payroll: whether salary, journal and bank data can be shown at all.
+	// Off, payroll tools aren't offered and other tools leave those fields
+	// out, whatever the connection's scopes.
+	payroll bool
 }
 
 func New(resource string, conns Connections, act Activity, rc auth.Checker, tools []Tool) *Server {
 	return &Server{resource: resource, conns: conns, activity: act, roles: rc, tools: tools, now: time.Now}
+}
+
+// WithPayroll switches salary, journal and bank data on or off (config
+// payroll_tools). Off by default.
+func (s *Server) WithPayroll(enabled bool) *Server {
+	s.payroll = enabled
+	return s
 }
 
 // Handler serves /mcp. Requests without a valid token get a 401 that points
@@ -79,7 +90,7 @@ func ResourceMetadata(resource, issuer string) *oauthex.ProtectedResourceMetadat
 	return &oauthex.ProtectedResourceMetadata{
 		Resource:               resource,
 		AuthorizationServers:   []string{issuer},
-		ScopesSupported:        []string{connection.ScopeRead, connection.ScopeWrite},
+		ScopesSupported:        []string{connection.ScopeRead, connection.ScopeWrite, connection.ScopePayroll},
 		BearerMethodsSupported: []string{"header"},
 		ResourceName:           "Apotek Aulia Farma",
 	}
@@ -134,8 +145,8 @@ func icons(resource string) []mcp.Icon {
 }
 
 // serverFor builds the server of one request, with only the tools the
-// connection's scopes allow (FR-6): a read-only connection doesn't see write
-// tools at all.
+// connection's scopes allow: a read-only connection doesn't see write tools
+// (FR-6), and one without apotek.payroll doesn't see payroll tools (FR-23).
 func (s *Server) serverFor(r *http.Request) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "apotek-aulia-farma", Title: "Apotek Aulia Farma", Version: "1", Icons: icons(s.resource)}, &mcp.ServerOptions{
 		Instructions: "Data of Apotek Aulia Farma, an Indonesian pharmacy: stock, prices and more. " +
@@ -146,11 +157,45 @@ func (s *Server) serverFor(r *http.Request) *mcp.Server {
 		return server
 	}
 	for _, t := range s.tools {
-		if slices.Contains(a.Scopes, t.Scope) {
+		if s.refusal(a, t) == "" {
 			t.Add(server, s)
 		}
 	}
 	return server
+}
+
+// refusal is why the connection can't use the tool, or "" if it can.
+func (s *Server) refusal(a connection.Access, t Tool) string {
+	if !slices.Contains(a.Scopes, t.Scope) {
+		if t.Scope == connection.ScopeWrite {
+			return "This connection can only read (\"Baca saja\"), so it can't use " + t.Name + ". To make changes, end it under Pengaturan → Asisten AI and connect again with \"Baca dan ubah\"."
+		}
+		return "This connection doesn't allow " + t.Name + ". End it under Pengaturan → Asisten AI and connect again."
+	}
+	if (t.Payroll || t.PayrollData) && !s.payroll {
+		return t.Name + " is switched off on this server for now: salary, journal and bank data aren't available to assistants yet."
+	}
+	if t.Payroll {
+		if !s.payroll {
+			return t.Name + " is switched off on this server for now: salary, journal and bank data aren't available to assistants yet."
+		}
+		if !slices.Contains(a.Scopes, connection.ScopePayroll) {
+			return "This connection doesn't include salary, journal and bank data, so it can't use " + t.Name + ". To use it, end the connection under Pengaturan → Asisten AI and connect again with \"Sertakan gaji, jurnal, dan rekening bank\" ticked."
+		}
+	}
+	return ""
+}
+
+// payrollFor says whether the connection may see payroll fields in other
+// tools' results, and if not, why (for the result's "omitted" note).
+func (s *Server) payrollFor(a connection.Access) (bool, string) {
+	switch {
+	case !s.payroll:
+		return false, "Salary, journal and bank data are switched off on this server for now."
+	case !slices.Contains(a.Scopes, connection.ScopePayroll):
+		return false, "This connection doesn't include salary, journal and bank data (apotek.payroll). To see them, end it under Pengaturan → Asisten AI and connect again with \"Sertakan gaji, jurnal, dan rekening bank\" ticked."
+	}
+	return true, ""
 }
 
 // Tool is one MCP tool and what it takes to call it.
@@ -158,6 +203,13 @@ type Tool struct {
 	Name string
 	// Scope the connection needs to see and call the tool.
 	Scope string
+	// Payroll marks a tool that also needs apotek.payroll, and payroll data
+	// switched on (FR-23).
+	Payroll bool
+	// PayrollData marks a tool whose results can hold payroll data without
+	// needing apotek.payroll (journals with journals_need_payroll off): it
+	// is still off while payroll data is switched off server-wide.
+	PayrollData bool
 	// Write marks a tool that changes data: logged as a write, kept a year.
 	Write bool
 	// Live marks a tool that reads Vmedis live, with a lower rate limit.
@@ -171,6 +223,27 @@ type Tool struct {
 type Caller struct {
 	Email string
 	Name  string
+	// Payroll: the connection may see salary, journal and bank data
+	// (apotek.payroll, switched on). Without it, tools leave those fields
+	// out and say so with OmitPayroll.
+	Payroll bool
+	// noPayroll is why Payroll is false.
+	noPayroll string
+}
+
+// OmitPayroll is the note for fields left out because the caller has no
+// payroll permission, or nil when it has.
+func (c Caller) OmitPayroll(fields ...string) []Omission {
+	if c.Payroll || len(fields) == 0 {
+		return nil
+	}
+	return []Omission{{Fields: fields, Reason: c.noPayroll}}
+}
+
+// Omission says which fields a result leaves out and why.
+type Omission struct {
+	Fields []string `json:"fields"`
+	Reason string   `json:"reason"`
 }
 
 // Run wraps a tool handler: scope, rate limit, live admin check, logging.
@@ -217,9 +290,13 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 			}
 		}
 
-		if !slices.Contains(a.Scopes, t.Scope) {
-			finish(activity.OutcomeRefused, "missing scope "+t.Scope)
-			return errorResult("This connection doesn't allow " + t.Name + ". Reconnect with \"Baca dan ubah\" to use it."), nil, nil
+		if msg := s.refusal(a, t); msg != "" {
+			reason := "missing scope " + t.Scope
+			if slices.Contains(a.Scopes, t.Scope) {
+				reason = "payroll not allowed"
+			}
+			finish(activity.OutcomeRefused, reason)
+			return errorResult(msg), nil, nil
 		}
 
 		if msg, err := s.rateLimited(ctx, a.ConnectionID, t.Live); err != nil {
@@ -242,7 +319,9 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 			return errorResult("Only admins of Apotek Aulia Farma can use this. Your account is no longer an admin."), nil, nil
 		}
 
-		out, err := h(ctx, Caller{Email: a.AdminEmail, Name: a.AdminName}, in)
+		caller := Caller{Email: a.AdminEmail, Name: a.AdminName}
+		caller.Payroll, caller.noPayroll = s.payrollFor(a)
+		out, err := h(ctx, caller, in)
 		if err != nil {
 			var ue UserError
 			msg := "Something went wrong. Try again in a moment."
@@ -262,7 +341,7 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 		}
 		if len(text) > MaxResultChars {
 			finish(activity.OutcomeError, "result too large")
-			return errorResult("The result is too large. Ask for a smaller page (pageSize)."), nil, nil
+			return errorResult("The result is too large. Ask for a smaller page (pageSize) or a shorter period."), nil, nil
 		}
 		finish(activity.OutcomeOK, "")
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}, nil, nil

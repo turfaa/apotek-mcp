@@ -14,12 +14,18 @@ See README.md for what it does.
     are saved in one transaction.
   - `oauth`: the authorization server, on top of `connection`. `connection`
     never imports it.
-  - `activity`: the tool call log. `drug`: the drug tools. `auth`: roles and
-    the internal API's guard.
-  - Shared: `mcpserver` (the endpoint and `Run`), `vmedis` (client of
-    vmedis-proxy-api), `database` (open and migrate), `httpjson`, `config`,
-    `telemetry`. `server` wires everything.
-  - A new tool goes in its domain's package and is listed in `server.New`.
+  - `activity`: the tool call log. `auth`: roles and the internal API's guard.
+  - Tools, by domain: `drug`, `sale`, `procurement`, `debt`, `employee`,
+    `salary`, `journal`, `system`.
+  - Shared: `mcpserver` (the endpoint, `Run`, `ReadTool`, the GET-only
+    `Backend`, paging and periods), `vmedis` and `hris` (clients of
+    vmedis-proxy-api and apotek-hris, plus vmedis' display tables), `database`
+    (open and migrate), `httpjson`, `config`, `telemetry`. `server` wires
+    everything. `fakebackend` fakes both backends for tests, checked against
+    their OpenAPI specs.
+  - A new tool goes in its domain's package and is listed in `server.Tools`,
+    its endpoints in `server.Endpoints`, and its calls in `toolCases` in
+    `internal/server/server_test.go`.
 - **This repo is public.** Never commit secrets, real emails, names, salaries
   or account numbers, including in tests and fixtures. Use example.com.
 - Security rules that must hold:
@@ -34,6 +40,12 @@ See README.md for what it does.
     `routes`.
   - New tools go through `mcpserver.Run`, which handles scope, rate limit,
     the role check and logging.
+  - Read tools only GET (`mcpserver.Backend` has nothing else).
+  - Salary, bonus, journal and bank data need `Tool.Payroll`, or are left out
+    with `Caller.OmitPayroll` when `!caller.Payroll`.
+  - Decode backend responses into structs holding only the fields a tool
+    returns. Read v2 display tables with `vmedis.Columns`, which fail closed
+    on an unknown header; mark patient names `Patient` and secrets `Secret`.
 - Every refusal has a test in `internal/server/server_test.go`. Add one with
   each new rule.
 - Trace heavy functions with `telemetry.StartSpan` / `telemetry.EndSpan`.

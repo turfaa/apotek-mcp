@@ -7,7 +7,7 @@
 //   - iss in every authorization response (RFC 9207)
 //   - opaque access tokens valid for an hour; refresh tokens that rotate on
 //     every use and expire after 30 days unused
-//   - scopes apotek.read and apotek.write, plus offline_access
+//   - scopes apotek.read, apotek.write and apotek.payroll, plus offline_access
 //
 // Sign-in and consent happen on the dashboard: the authorization endpoint
 // sends the browser to the dashboard's connect page, the admin decides there
@@ -80,6 +80,7 @@ func New(cfg Config, conns *connection.Database, jtis *Database) (*Server, error
 		provider.WithScopes(
 			goidc.NewScope(connection.ScopeRead),
 			goidc.NewScope(connection.ScopeWrite),
+			goidc.NewScope(connection.ScopePayroll),
 			goidc.NewScope(connection.ScopeOfflineAccess),
 		),
 		provider.WithNoneAuthn(),
@@ -163,7 +164,7 @@ func metadata(op http.Handler) http.Handler {
 		for _, k := range []string{"claim_types_supported", "id_token_signing_alg_values_supported", "jwks_uri", "subject_types_supported", "userinfo_endpoint", "claims_supported", "claims_parameter_supported"} {
 			delete(m, k)
 		}
-		m["scopes_supported"] = []string{connection.ScopeRead, connection.ScopeWrite, connection.ScopeOfflineAccess}
+		m["scopes_supported"] = connection.AllScopes
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		_ = json.NewEncoder(w).Encode(m)

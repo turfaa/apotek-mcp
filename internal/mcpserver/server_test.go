@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,5 +135,50 @@ func TestToolCallRefusals(t *testing.T) {
 				t.Fatalf("logged %+v, want outcome %s", st.logged, tc.outcome)
 			}
 		})
+	}
+}
+
+// Refusals say what to do: reconnect with write access, reconnect with the
+// payroll permission, or wait until payroll data is switched on.
+func TestRefusalMessages(t *testing.T) {
+	read := connection.Access{Scopes: []string{connection.ScopeRead}}
+	payroll := connection.Access{Scopes: []string{connection.ScopeRead, connection.ScopePayroll}}
+	write := Tool{Name: "create_x", Scope: connection.ScopeWrite}
+	salary := Tool{Name: "get_salary", Scope: connection.ScopeRead, Payroll: true}
+	plain := Tool{Name: "search_drugs", Scope: connection.ScopeRead}
+
+	on := New(resource, nil, nil, nil, nil).WithPayroll(true)
+	off := New(resource, nil, nil, nil, nil)
+	for _, tc := range []struct {
+		s    *Server
+		a    connection.Access
+		t    Tool
+		want string
+	}{
+		{on, read, write, "Baca dan ubah"},
+		{on, read, salary, "Sertakan gaji, jurnal, dan rekening bank"},
+		{off, payroll, salary, "switched off"},
+		{on, payroll, salary, ""},
+		{off, read, plain, ""},
+		// Journals that don't need the scope still need payroll data on.
+		{off, read, Tool{Name: "search_journals", Scope: connection.ScopeRead, PayrollData: true}, "switched off"},
+		{on, read, Tool{Name: "search_journals", Scope: connection.ScopeRead, PayrollData: true}, ""},
+	} {
+		got := tc.s.refusal(tc.a, tc.t)
+		if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
+			t.Errorf("payroll on %v, scopes %v, tool %s: got %q, want %q", tc.s.payroll, tc.a.Scopes, tc.t.Name, got, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		s    *Server
+		a    connection.Access
+		want bool
+	}{{on, payroll, true}, {on, read, false}, {off, payroll, false}} {
+		ok, why := tc.s.payrollFor(tc.a)
+		c := Caller{Payroll: ok, noPayroll: why}
+		if ok != tc.want || (len(c.OmitPayroll("shiftFee")) == 0) != tc.want {
+			t.Errorf("payroll on %v, scopes %v: Payroll %v, omissions %v", tc.s.payroll, tc.a.Scopes, ok, c.OmitPayroll("shiftFee"))
+		}
 	}
 }
