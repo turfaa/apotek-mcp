@@ -61,7 +61,7 @@ func GetSalarySnapshots(h *hris.Client, dashboardURL string) mcpserver.Tool {
 		Name:    "get_salary_snapshots",
 		Title:   "Slip gaji",
 		Payroll: true,
-		Description: "Saved salary snapshots (slip gaji): what each employee was paid for a month, with links to the slip PDF and the " +
+		Description: "Saved salary snapshots (slip gaji), newest first: what each employee was paid for a month, with links to the slip PDF and the " +
 			"dashboard page (both need the admin to be signed in there). view detail adds whether the snapshot is posted to the " +
 			"Vmedis journal, line by line. Utang belanja lines are not to be posted there: they are repaid as sales credit payments, so " +
 			"one without an entry is correct (settledElsewhere says so). view transfer_preview shows a month's OCBC salary transfers and which are eligible.",
@@ -78,6 +78,10 @@ func GetSalarySnapshots(h *hris.Client, dashboardURL string) mcpserver.Tool {
 			}
 			switch in.View {
 			case "", "list":
+				page, pageSize, err := in.PageInput.Resolve()
+				if err != nil {
+					return nil, err
+				}
 				q := url.Values{}
 				if in.Month != "" {
 					m, err := mcpserver.Month(in.Month, time.Now())
@@ -97,12 +101,10 @@ func GetSalarySnapshots(h *hris.Client, dashboardURL string) mcpserver.Tool {
 				for i := range list {
 					link(&list[i])
 				}
-				l := mcpserver.PageOf(list, 1, 200)
-				note := l.Fit(mcpserver.ListBudget)
-				if l.Total > len(l.Items) {
-					note += " Narrow it with month or employeeId to see the rest."
-				}
-				return map[string]any{"view": "list", "snapshots": l.Items, "total": l.Total, "note": note}, nil
+				l := mcpserver.PageOf(list, page, pageSize)
+				r := snapshotsResult{View: "list", Note: l.Fit(mcpserver.ListBudget)}
+				r.Snapshots, r.Total, r.Page, r.PageSize, r.NextPage = l.Items, l.Total, l.Page, l.PageSize, l.NextPage
+				return r, nil
 			case "detail":
 				if in.ID <= 0 {
 					return nil, mcpserver.UserError{Message: "id is required for view detail."}

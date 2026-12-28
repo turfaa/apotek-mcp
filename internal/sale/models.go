@@ -3,6 +3,7 @@
 package sale
 
 import (
+	"strings"
 	"time"
 
 	"github.com/turfaa/apotek-mcp/internal/mcpserver"
@@ -37,6 +38,31 @@ type soldDrug struct {
 	Drug        vmedis.Drug `json:"drug"`
 	Occurrences int         `json:"occurrences"`
 	TotalAmount float64     `json:"totalAmount"`
+	// SaleLine identifies a drug that isn't in the drug list, whose Drug is
+	// empty.
+	SaleLine *struct {
+		DrugCode  string   `json:"drugCode"`
+		DrugNames []string `json:"drugNames"`
+	} `json:"saleLine"`
+}
+
+// row is the drug as the tool returns it.
+func (d soldDrug) row() soldDrugRow {
+	r := soldDrugRow{DrugBrief: d.Drug.Brief(), Occurrences: d.Occurrences, TotalAmount: d.TotalAmount}
+	if d.SaleLine == nil {
+		return r
+	}
+	r.VmedisCode, r.Name, r.MinimumStock = d.SaleLine.DrugCode, strings.Join(d.SaleLine.DrugNames, " / "), ""
+	r.Note = "Not in the drug list (a service, for example), so its stock is unknown."
+	switch {
+	case r.VmedisCode == "" && r.Name == "":
+		r.Note += " Its sale lines have no drug code or name."
+	case r.VmedisCode == "":
+		r.Note += " Its sale lines have no drug code."
+	case r.Name == "":
+		r.Note += " Its sale lines have no drug name."
+	}
+	return r
 }
 
 type soldDrugRow struct {
@@ -44,6 +70,7 @@ type soldDrugRow struct {
 	// Occurrences is how many sale lines had the drug.
 	Occurrences int     `json:"occurrences"`
 	TotalAmount float64 `json:"totalAmount"`
+	Note        string  `json:"note,omitempty"`
 }
 
 type soldDrugsResult struct {

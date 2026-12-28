@@ -53,7 +53,8 @@ func GetSoldDrugs(v *vmedis.Client) mcpserver.Tool {
 		Name:  "get_sold_drugs",
 		Title: "Obat terjual",
 		Description: "The drugs sold in a period of up to 92 days (default today), most sold (by totalAmount, in rupiah) first, " +
-			"with how many sale lines had each and its current stock. Use it for \"what sold well, and is it nearly out?\".",
+			"with how many sale lines had each and its current stock. Use it for \"what sold well, and is it nearly out?\". " +
+			"Services, and lines without a drug code, are included; their note says so.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in SoldDrugsInput) (any, error) {
 			page, pageSize, err := in.PageInput.Resolve()
 			if err != nil {
@@ -66,14 +67,18 @@ func GetSoldDrugs(v *vmedis.Client) mcpserver.Tool {
 			var resp struct {
 				Drugs []soldDrug `json:"drugs"`
 			}
-			if _, err := v.Get(ctx, caller, "/v1/sales/drugs", url.Values{"from": {period.From}, "until": {period.Until}}, &resp); err != nil {
+			if _, err := v.Get(ctx, caller, "/v1/sales/drugs", url.Values{"from": {period.From}, "until": {period.Until}, "saleLineNames": {"true"}}, &resp); err != nil {
 				return nil, err
 			}
 			rows := make([]soldDrugRow, len(resp.Drugs))
 			for i, d := range resp.Drugs {
-				rows[i] = soldDrugRow{DrugBrief: d.Drug.Brief(), Occurrences: d.Occurrences, TotalAmount: d.TotalAmount}
+				rows[i] = d.row()
 			}
-			slices.SortStableFunc(rows, func(a, b soldDrugRow) int { return cmp.Compare(b.TotalAmount, a.TotalAmount) })
+			// The backend's order isn't fixed: the code settles equal totals,
+			// so that pages neither skip nor repeat a row.
+			slices.SortFunc(rows, func(a, b soldDrugRow) int {
+				return cmp.Or(cmp.Compare(b.TotalAmount, a.TotalAmount), cmp.Compare(a.VmedisCode, b.VmedisCode))
+			})
 			r := soldDrugsResult{List: mcpserver.PageOf(rows, page, pageSize), Period: period, Note: syncNote}
 			r.Note = strings.TrimSpace(r.Note + " " + r.List.Fit(mcpserver.ListBudget))
 			return r, nil
@@ -123,6 +128,8 @@ func FindSalesInvoices(v *vmedis.Client) mcpserver.Tool {
 		Description: "Search sales invoices (faktur penjualan) in a period of up to 366 days (default today), newest first, filtered in the database: " +
 			"by text, payment type, shift, cashier or salesman. Returns the period's totals (summary), the filter values to use, and a page of invoices. " +
 			"Give invoiceNumber to open one invoice with its lines and totals. " +
+			"Invoices only have a shift since 10 December 2026: earlier ones show \"—\", aren't found by the shift filter and add no shift to filterOptions " +
+			"(get_shifts has those shifts, by cashier and time). " +
 			"Patient names are left out unless includePatientNames is set; query still matches them. Amounts are formatted text in rupiah.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in FindSalesInvoicesInput) (any, error) {
 			if n := strings.TrimSpace(in.InvoiceNumber); n != "" {
@@ -211,7 +218,7 @@ func GetShifts(v *vmedis.Client) mcpserver.Tool {
 	return mcpserver.ReadTool[ShiftsInput]{
 		Name:  "get_shifts",
 		Title: "Shift kasir",
-		Description: "Cashier shifts in a period of up to 92 days (default today): cashier, start and end, opening cash, " +
+		Description: "Cashier shifts in a period of up to 92 days (default today), newest first: cashier, start and end, opening cash, " +
 			"the closing cash expected and counted, the difference (selisih) and notes. Amounts are formatted text in rupiah.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in ShiftsInput) (any, error) {
 			page, pageSize, err := in.PageInput.Resolve()
@@ -230,6 +237,12 @@ func GetShifts(v *vmedis.Client) mcpserver.Tool {
 			if err != nil {
 				return nil, err
 			}
+			// The backend's order isn't fixed. Vmedis numbers shifts as they start.
+			slices.SortFunc(rows, func(a, b map[string]string) int {
+				idA, _ := strconv.Atoi(a["vmedisId"])
+				idB, _ := strconv.Atoi(b["vmedisId"])
+				return cmp.Compare(idB, idA)
+			})
 			r := shiftsResult{List: mcpserver.PageOf(rows, page, pageSize), Period: period, Note: syncNote}
 			r.Note = strings.TrimSpace(r.Note + " " + r.List.Fit(mcpserver.ListBudget))
 			return r, nil

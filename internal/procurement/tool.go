@@ -55,6 +55,9 @@ func GetReorderRecommendations(v *vmedis.Client) mcpserver.Tool {
 	}.Tool()
 }
 
+// purchaseOrdersMaxPageSize is the most vmedis-proxy-api gives a page.
+const purchaseOrdersMaxPageSize = 100
+
 // FindPurchaseOrders is find_purchase_orders. dashboardURL makes the PDF
 // links.
 func FindPurchaseOrders(v *vmedis.Client, dashboardURL string) mcpserver.Tool {
@@ -63,7 +66,7 @@ func FindPurchaseOrders(v *vmedis.Client, dashboardURL string) mcpserver.Tool {
 		Name:  "find_purchase_orders",
 		Title: "Surat pesanan",
 		Description: "Search purchase order letters (surat pesanan) made in the dashboard, newest first: by text, period " +
-			"(when made, up to 366 days), supplier, template, who made it and status. Give id to open one with its items. " +
+			"(when made, up to 366 days), supplier, template, who made it and status, at most 100 a page. Give id to open one with its items. " +
 			"pdfUrl downloads the letter from the dashboard; it needs the admin to be signed in there.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in PurchaseOrdersInput) (any, error) {
 			if in.ID != 0 {
@@ -74,7 +77,7 @@ func FindPurchaseOrders(v *vmedis.Client, dashboardURL string) mcpserver.Tool {
 				po.PDFURL = pdfURL(po.ID)
 				return po, nil
 			}
-			page, pageSize, err := in.PageInput.Resolve()
+			page, pageSize, err := in.PageInput.ResolveUpTo(purchaseOrdersMaxPageSize)
 			if err != nil {
 				return nil, err
 			}
@@ -232,7 +235,8 @@ func GetSuppliers(v *vmedis.Client) mcpserver.Tool {
 	return mcpserver.ReadTool[SuppliersInput]{
 		Name:  "get_suppliers",
 		Title: "Supplier",
-		Description: "The suppliers (PBF), searchable by name or code: contact, tax number, lead time and rating. " +
+		Description: "The suppliers (PBF), searchable by name or code: contact and tax number, and lead time and rating when they are filled in in Vmedis " +
+			"(as of December 2026 no supplier has either). " +
 			"view purchase_totals gives the number of invoices and total bought per supplier in a period of up to 366 days (default this month so far).",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in SuppliersInput) (any, error) {
 			page, pageSize, err := in.PageInput.Resolve()

@@ -52,6 +52,8 @@ type SnapshotsInput struct {
 	ID         int64  `json:"id,omitempty" jsonschema:"For detail: the snapshot ID."`
 	Month      string `json:"month,omitempty" jsonschema:"YYYY-MM. For list: only this month. For transfer_preview: default this month."`
 	EmployeeID int64  `json:"employeeId,omitempty" jsonschema:"Only this employee."`
+	// PageInput pages view list.
+	mcpserver.PageInput
 }
 
 type snapshot struct {
@@ -66,6 +68,17 @@ type snapshot struct {
 	PDFURL string `json:"pdfUrl"`
 	// PageURL is the snapshot's page in the dashboard.
 	PageURL string `json:"pageUrl"`
+}
+
+// snapshotsResult is a page of view list.
+type snapshotsResult struct {
+	View      string     `json:"view"`
+	Snapshots []snapshot `json:"snapshots"`
+	Total     int        `json:"total"`
+	Page      int        `json:"page"`
+	PageSize  int        `json:"pageSize"`
+	NextPage  int        `json:"nextPage,omitempty"`
+	Note      string     `json:"note,omitempty"`
 }
 
 type journalLine struct {

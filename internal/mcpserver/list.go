@@ -6,8 +6,8 @@ import (
 )
 
 // ListBudget is what a list's rows may take of a result (FR-14), leaving
-// room for the rest of it: totals, period, notes.
-const ListBudget = MaxResultChars - 4_000
+// room for the rest of it: totals, period, notes. A variable for tests only.
+var ListBudget = MaxResultChars - 4_000
 
 // PageInput is the paging of a list tool's input (FR-14).
 type PageInput struct {
@@ -28,6 +28,14 @@ func (p PageInput) Resolve() (page, pageSize int, err error) {
 		return 0, 0, UserError{Message: "page must be 1 or more, and pageSize 1 to 200."}
 	}
 	return page, pageSize, nil
+}
+
+// ResolveUpTo is Resolve for a backend that gives at most maxSize rows a
+// page: a larger pageSize becomes maxSize. Such a backend shortens the page
+// without an error, and paging by the size asked for would skip the rest.
+func (p PageInput) ResolveUpTo(maxSize int) (page, pageSize int, err error) {
+	page, pageSize, err = p.Resolve()
+	return page, min(pageSize, maxSize), err
 }
 
 // List is a page of a list tool's result.

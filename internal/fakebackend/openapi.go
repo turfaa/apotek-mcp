@@ -410,14 +410,19 @@ func (s *Spec) check(value any, schemaV any, path string, strict bool) []string 
 				errs = append(errs, fmt.Sprintf("%s: %q isn't a date-time", path, str))
 			}
 		}
-	case "integer":
+	case "integer", "number":
 		f, ok := value.(float64)
-		if !ok || f != math.Trunc(f) {
+		if !ok {
+			return append(errs, fmt.Sprintf("%s: %v is not a number", path, value))
+		}
+		if t == "integer" && f != math.Trunc(f) {
 			errs = append(errs, fmt.Sprintf("%s: %v is not an integer", path, value))
 		}
-	case "number":
-		if _, ok := value.(float64); !ok {
-			errs = append(errs, fmt.Sprintf("%s: %v is not a number", path, value))
+		if m, ok := bound(schema["minimum"]); ok && f < m {
+			errs = append(errs, fmt.Sprintf("%s: %v is less than %v", path, value, m))
+		}
+		if m, ok := bound(schema["maximum"]); ok && f > m {
+			errs = append(errs, fmt.Sprintf("%s: %v is more than %v", path, value, m))
 		}
 	case "boolean":
 		if _, ok := value.(bool); !ok {
@@ -425,6 +430,18 @@ func (s *Spec) check(value any, schemaV any, path string, strict bool) []string 
 		}
 	}
 	return errs
+}
+
+// bound reads a schema's minimum or maximum, which YAML gives as an int or a
+// float.
+func bound(v any) (float64, bool) {
+	switch v := v.(type) {
+	case int:
+		return float64(v), true
+	case float64:
+		return v, true
+	}
+	return 0, false
 }
 
 // anyNull: a oneOf/anyOf/allOf that allows null.

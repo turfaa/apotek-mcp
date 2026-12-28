@@ -59,6 +59,9 @@ func GetSupplierDebts(v *vmedis.Client) mcpserver.Tool {
 	}.Tool()
 }
 
+// paymentFilesMaxPageSize is the most vmedis-proxy-api gives a page.
+const paymentFilesMaxPageSize = 100
+
 // GetPaymentFiles is get_payment_files. The file itself is never returned.
 func GetPaymentFiles(v *vmedis.Client) mcpserver.Tool {
 	return mcpserver.ReadTool[PaymentFilesInput]{
@@ -66,7 +69,7 @@ func GetPaymentFiles(v *vmedis.Client) mcpserver.Tool {
 		Title: "File pembayaran hutang",
 		Description: "The OCBC BI-FAST payment files made in the dashboard to pay suppliers, newest first: who made it, value date, " +
 			"number of transfers and invoices, total and payees. Give id to see its transfers and the invoices each pays. " +
-			"The file itself is never returned: download it in the dashboard.",
+			"At most 100 a page. The file itself is never returned: download it in the dashboard.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in PaymentFilesInput) (any, error) {
 			if in.ID != 0 {
 				var d fileDetail
@@ -89,7 +92,7 @@ func GetPaymentFiles(v *vmedis.Client) mcpserver.Tool {
 				d.Note = "Download the file itself in the dashboard (Pembayaran Hutang)."
 				return d, nil
 			}
-			page, pageSize, err := in.PageInput.Resolve()
+			page, pageSize, err := in.PageInput.ResolveUpTo(paymentFilesMaxPageSize)
 			if err != nil {
 				return nil, err
 			}
