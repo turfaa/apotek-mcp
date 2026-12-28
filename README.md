@@ -67,7 +67,7 @@ A connection sees only the tools its scopes allow.
 Every tool call:
 - is rate limited to 60 a minute per connection, and 10 for live Vmedis reads;
 - runs as the connection's admin;
-- is logged in `tool_calls`, with long digit runs masked. Reads are kept for
+- is logged in `tool_calls`, with standalone long digit runs (account numbers) masked. Reads are kept for
   90 days and writes for a year.
 
 ## Listeners

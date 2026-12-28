@@ -33,11 +33,13 @@ const (
 	OutcomeRateLimited = "rate_limited"
 )
 
-// longDigits are runs of 8 or more digits: bank account numbers and the like.
-var longDigits = regexp.MustCompile(`\d{8,}`)
+// longDigits are standalone runs of 8 or more digits: bank account numbers
+// and the like. Digits joined to letters, as in the Vmedis drug code
+// OBT2208220005, are codes, not account numbers, and stay readable.
+var longDigits = regexp.MustCompile(`\b\d{8,}\b`)
 
-// MaskInputs masks every run of 8 or more digits but its last 4, e.g. an
-// account number 1234567890 becomes ******7890.
+// MaskInputs masks every standalone run of 8 or more digits but its last 4,
+// e.g. an account number 1234567890 becomes ******7890.
 func MaskInputs(inputs json.RawMessage) json.RawMessage {
 	if len(inputs) == 0 {
 		return json.RawMessage(`{}`)
