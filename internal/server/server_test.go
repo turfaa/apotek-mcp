@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -853,6 +854,37 @@ func TestRefusals(t *testing.T) {
 	t.Run("bad token", func(t *testing.T) {
 		if r := e.mcp("not-a-token", "tools/list", map[string]any{}); r.status != http.StatusUnauthorized {
 			t.Fatalf("bad token: %d", r.status)
+		}
+	})
+
+	// No enabled flow takes a client-signed JWT, so this goes to the JTI
+	// consumer the OAuth library is given, as two replicas sharing a database.
+	t.Run("replayed JWT ID", func(t *testing.T) {
+		ctx := context.Background()
+		dsn := os.Getenv("TEST_DATABASE_URL")
+		replicaA, err := store.Open(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer replicaA.Close()
+		replicaB, err := store.Open(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer replicaB.Close()
+
+		jti := rand.Text()
+		if err := replicaA.ConsumeJTI(ctx, jti); err != nil {
+			t.Fatalf("first use: %v", err)
+		}
+		if err := replicaA.ConsumeJTI(ctx, jti); !errors.Is(err, store.ErrJTIUsed) {
+			t.Fatalf("reuse on the same replica: %v", err)
+		}
+		if err := replicaB.ConsumeJTI(ctx, jti); !errors.Is(err, store.ErrJTIUsed) {
+			t.Fatalf("reuse on the other replica: %v", err)
+		}
+		if err := replicaB.ConsumeJTI(ctx, ""); err == nil {
+			t.Fatal("a JWT without an ID was accepted")
 		}
 	})
 }

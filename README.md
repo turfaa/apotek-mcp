@@ -13,6 +13,8 @@ Claude Code and ChatGPT.
   - `iss` in authorization responses (RFC 9207)
   - resource indicators (RFC 8707)
   - opaque access tokens and rotating refresh tokens, stored only as SHA-256 hashes
+  - single-use JWT IDs, checked across replicas in Postgres (`used_jtis`), for
+    any flow that takes a client-signed JWT. None is enabled today.
 - **Sign-in on the dashboard.** The authorization endpoint sends the browser to
   the dashboard's `/assistant/connect` page. A signed-in admin approves there,
   choosing read-only or read and write. The browser then comes back to
@@ -109,6 +111,7 @@ metadata documents, including every refusal:
 - a wrong audience
 - a read-only connection
 - missing PKCE
+- a replayed JWT ID
 
 ```sh
 podman run -d --name apotek-mcp-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=mcp -p 55433:5432 postgres:18

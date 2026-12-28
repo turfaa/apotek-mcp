@@ -115,6 +115,10 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		),
 		provider.WithResourceIndicators([]goidc.ResourceIndicator{cfg.Resource}),
 		provider.WithLocalhostRedirectURIs(),
+		// No flow we enable takes a client-signed JWT today (clients are
+		// public, without request objects or DPoP), but if one is turned on,
+		// its JWTs are single use across replicas.
+		provider.WithJTIConsumer(st.ConsumeJTI),
 		provider.WithClientIDMetadataDocument(newClientCache(),
 			provider.WithCIMDHTTPClient(func(context.Context) *http.Client { return documents }),
 			provider.WithCIMDClientHandler(handleClient),

@@ -137,8 +137,8 @@ func (s *Store) Activity(ctx context.Context, limit int) (_ []ToolCall, err erro
 
 // Purge deletes what is no longer needed: reads logged more than 90 days ago,
 // writes more than a year ago (FR-13), connect requests and codes and access
-// tokens a day after they expired, and refresh tokens of connections that
-// ended.
+// tokens a day after they expired, refresh tokens of connections that
+// ended, and JWT IDs past their retention.
 func (s *Store) Purge(ctx context.Context) (err error) {
 	ctx, span := telemetry.StartSpan(ctx, "store.Store.Purge")
 	defer telemetry.EndSpan(span, &err)
@@ -152,6 +152,7 @@ func (s *Store) Purge(ctx context.Context) (err error) {
 		{"writes", `DELETE FROM tool_calls WHERE kind = 'write' AND called_at < $1`, now.AddDate(-1, 0, 0)},
 		{"connect requests", `DELETE FROM oauth_requests WHERE expires_at < $1`, now},
 		{"expired tokens", `DELETE FROM tokens WHERE kind <> 'refresh_token' AND expires_at < $1`, now.Add(-24 * time.Hour)},
+		{"used JWT IDs", `DELETE FROM used_jtis WHERE expires_at < $1`, now},
 		{"tokens of ended connections", `DELETE FROM tokens WHERE connection_id IN (SELECT id FROM connections WHERE ended_at < $1)`, now.Add(-24 * time.Hour)},
 	} {
 		tag, err := s.pool.Exec(ctx, q.sql, q.arg)
