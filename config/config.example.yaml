@@ -1,0 +1,14 @@
+# Copy to config/config.yaml. Every key can also be set with an
+# APOTEK_MCP_<KEY> environment variable, e.g. APOTEK_MCP_PUBLIC_URL.
+
+# The address assistants reach this service at: the OAuth issuer. The MCP
+# endpoint is this plus /mcp.
+public_url: http://localhost:8080
+# The dashboard, whose connect page signs admins in.
+dashboard_url: http://localhost:3000
+
+public_addr: :8080
+internal_addr: :8081
+
+# vmedis-proxy-api's /api base: roles and drugs come from it.
+vmedis_proxy_url: http://localhost:8080/api

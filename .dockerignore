@@ -1,0 +1,6 @@
+.git
+.jj
+.github
+config/config.yaml
+config/secret.yaml
+*.test

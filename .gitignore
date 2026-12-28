@@ -1,0 +1,17 @@
+# Local config. Secrets never go in the repo.
+config/config.yaml
+config/secret.yaml
+secret.yaml
+*.env
+.env*
+
+# Build output
+/apotek-mcp
+*.test
+*.out
+go.work
+go.work.sum
+
+.idea
+.vscode/settings.json
+.DS_Store

@@ -1,0 +1,153 @@
+// Package server wires the two listeners: the public one (MCP, OAuth,
+// metadata, health), reached through the tunnel, and the internal one for
+// the dashboard, reachable only inside the cluster.
+package server
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/turfaa/apotek-mcp/internal/config"
+	"github.com/turfaa/apotek-mcp/internal/internalapi"
+	"github.com/turfaa/apotek-mcp/internal/mcpserver"
+	"github.com/turfaa/apotek-mcp/internal/oauth"
+	"github.com/turfaa/apotek-mcp/internal/roles"
+	"github.com/turfaa/apotek-mcp/internal/store"
+)
+
+// resourceMetadataPath is the protected resource metadata of /mcp (RFC 9728:
+// the well-known prefix followed by the resource's path).
+const resourceMetadataPath = "/.well-known/oauth-protected-resource/mcp"
+
+type Handlers struct {
+	Public   http.Handler
+	Internal http.Handler
+}
+
+// New builds both handlers. transport fetches client metadata documents
+// (nil: the default).
+func New(cfg config.Config, st *store.Store, rc roles.Checker, transport http.RoundTripper) (Handlers, error) {
+	as, err := oauth.New(oauth.Config{
+		Issuer:     cfg.PublicURL,
+		Resource:   cfg.MCPURL(),
+		ConnectURL: cfg.DashboardURL + "/assistant/connect",
+		Transport:  transport,
+	}, st)
+	if err != nil {
+		return Handlers{}, err
+	}
+
+	vmedis := mcpserver.NewVmedis(cfg.VmedisProxyURL)
+	mcp := mcpserver.New(cfg.MCPURL(), st, rc, []mcpserver.Tool{
+		mcpserver.SearchDrugs(vmedis),
+	})
+
+	health := healthHandler(st)
+
+	public := http.NewServeMux()
+	public.Handle("/mcp", mcp.Handler(cfg.PublicURL+resourceMetadataPath))
+	prm := auth.ProtectedResourceMetadataHandler(mcpserver.ResourceMetadata(cfg.MCPURL(), cfg.PublicURL))
+	public.Handle("GET "+resourceMetadataPath, prm)
+	public.Handle("GET /.well-known/oauth-protected-resource", prm)
+	public.Handle("/.well-known/oauth-authorization-server", as.Handler())
+	public.Handle("/authorize", as.Handler())
+	public.Handle("/authorize/", as.Handler())
+	public.Handle("/token", as.Handler())
+	public.Handle("GET /health", health)
+	public.HandleFunc("/", http.NotFound)
+
+	internal := http.NewServeMux()
+	internal.Handle("/internal/v1/", internalapi.New(cfg.InternalSecret, cfg.PublicURL, cfg.MCPURL(), st, rc, as).Routes())
+	internal.Handle("GET /health", health)
+	internal.HandleFunc("/", http.NotFound)
+
+	return Handlers{
+		Public:   otelhttp.NewHandler(securityHeaders(limitBody(public)), "public", otelhttp.WithSpanNameFormatter(spanName)),
+		Internal: otelhttp.NewHandler(securityHeaders(limitBody(internal)), "internal", otelhttp.WithSpanNameFormatter(spanName)),
+	}, nil
+}
+
+func spanName(_ string, r *http.Request) string {
+	if r.Pattern != "" {
+		return r.Pattern
+	}
+	return r.Method
+}
+
+// securityHeaders: nothing here is meant to be framed, sniffed or cached
+// by shared caches.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func healthHandler(st *store.Store) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := st.Ping(ctx); err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok"))
+	})
+}
+
+// Run serves both listeners until ctx ends, then shuts them down, and purges
+// old data every hour meanwhile.
+func Run(ctx context.Context, cfg config.Config, st *store.Store, h Handlers) error {
+	public := &http.Server{Addr: cfg.PublicAddr, Handler: h.Public, MaxHeaderBytes: 16 << 10, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
+	internal := &http.Server{Addr: cfg.InternalAddr, Handler: h.Internal, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
+
+	g, ctx := errgroup.WithContext(ctx)
+	for _, s := range []*http.Server{public, internal} {
+		g.Go(func() error {
+			slog.Info("Listening", "addr", s.Addr)
+			if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		})
+	}
+	g.Go(func() error {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return errors.Join(public.Shutdown(shutdownCtx), internal.Shutdown(shutdownCtx))
+	})
+	g.Go(func() error {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if err := st.Purge(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("Purging old data", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+			}
+		}
+	})
+	return g.Wait()
+}
