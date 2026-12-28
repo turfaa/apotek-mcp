@@ -15,15 +15,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
+	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/turfaa/apotek-mcp/internal/oauth"
-	"github.com/turfaa/apotek-mcp/internal/roles"
-	"github.com/turfaa/apotek-mcp/internal/store"
+	"github.com/turfaa/apotek-mcp/internal/activity"
+	"github.com/turfaa/apotek-mcp/internal/auth"
+	"github.com/turfaa/apotek-mcp/internal/connection"
 	"github.com/turfaa/apotek-mcp/internal/telemetry"
 )
 
@@ -33,26 +33,32 @@ const (
 	liveCallsPerMinute = 10
 )
 
-// maxResultChars bounds a tool result (FR-14).
-const maxResultChars = 60_000
+// MaxResultChars bounds a tool result (FR-14).
+const MaxResultChars = 60_000
 
-// Store is what the MCP endpoint needs from the database.
-type Store interface {
-	AccessToken(ctx context.Context, value string) (store.Access, error)
+// Connections is what the MCP endpoint needs to know about connections.
+type Connections interface {
+	AccessToken(ctx context.Context, value string) (connection.Access, error)
+	Touch(ctx context.Context, id string, at time.Time) error
+}
+
+// Activity is the log of tool calls.
+type Activity interface {
 	RecentCalls(ctx context.Context, connectionID string, since time.Time, liveOnly bool) (int, error)
-	LogToolCall(ctx context.Context, c store.ToolCall) error
+	LogToolCall(ctx context.Context, c activity.ToolCall) error
 }
 
 type Server struct {
 	resource string
-	store    Store
-	roles    roles.Checker
+	conns    Connections
+	activity Activity
+	roles    auth.Checker
 	tools    []Tool
 	now      func() time.Time
 }
 
-func New(resource string, st Store, rc roles.Checker, tools []Tool) *Server {
-	return &Server{resource: resource, store: st, roles: rc, tools: tools, now: time.Now}
+func New(resource string, conns Connections, act Activity, rc auth.Checker, tools []Tool) *Server {
+	return &Server{resource: resource, conns: conns, activity: act, roles: rc, tools: tools, now: time.Now}
 }
 
 // Handler serves /mcp. Requests without a valid token get a 401 that points
@@ -62,7 +68,7 @@ func (s *Server) Handler(resourceMetadataURL string) http.Handler {
 		Stateless:    true,
 		JSONResponse: true,
 	})
-	return auth.RequireBearerToken(s.verify, &auth.RequireBearerTokenOptions{
+	return mcpauth.RequireBearerToken(s.verify, &mcpauth.RequireBearerTokenOptions{
 		ResourceMetadataURL: resourceMetadataURL,
 	})(mcpHandler)
 }
@@ -73,7 +79,7 @@ func ResourceMetadata(resource, issuer string) *oauthex.ProtectedResourceMetadat
 	return &oauthex.ProtectedResourceMetadata{
 		Resource:               resource,
 		AuthorizationServers:   []string{issuer},
-		ScopesSupported:        []string{oauth.ScopeRead, oauth.ScopeWrite},
+		ScopesSupported:        []string{connection.ScopeRead, connection.ScopeWrite},
 		BearerMethodsSupported: []string{"header"},
 		ResourceName:           "Apotek Aulia Farma",
 	}
@@ -81,10 +87,10 @@ func ResourceMetadata(resource, issuer string) *oauthex.ProtectedResourceMetadat
 
 type accessKey struct{}
 
-func (s *Server) verify(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	a, err := s.store.AccessToken(ctx, token)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, fmt.Errorf("%w: the token is invalid, expired or its connection ended", auth.ErrInvalidToken)
+func (s *Server) verify(ctx context.Context, token string, _ *http.Request) (*mcpauth.TokenInfo, error) {
+	a, err := s.conns.AccessToken(ctx, token)
+	if errors.Is(err, connection.ErrNotFound) {
+		return nil, fmt.Errorf("%w: the token is invalid, expired or its connection ended", mcpauth.ErrInvalidToken)
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "Checking an access token", "error", err)
@@ -92,10 +98,10 @@ func (s *Server) verify(ctx context.Context, token string, _ *http.Request) (*au
 	}
 	// The token must be for this resource (its audience).
 	if !slices.Contains(a.Resources, s.resource) {
-		return nil, fmt.Errorf("%w: the token is not for this server", auth.ErrInvalidToken)
+		return nil, fmt.Errorf("%w: the token is not for this server", mcpauth.ErrInvalidToken)
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("apotek.connection_id", a.ConnectionID))
-	return &auth.TokenInfo{
+	return &mcpauth.TokenInfo{
 		Scopes:     a.Scopes,
 		Expiration: a.ExpiresAt,
 		UserID:     a.AdminEmail,
@@ -103,12 +109,12 @@ func (s *Server) verify(ctx context.Context, token string, _ *http.Request) (*au
 	}, nil
 }
 
-func accessFrom(ctx context.Context) (store.Access, bool) {
-	info := auth.TokenInfoFromContext(ctx)
+func accessFrom(ctx context.Context) (connection.Access, bool) {
+	info := mcpauth.TokenInfoFromContext(ctx)
 	if info == nil {
-		return store.Access{}, false
+		return connection.Access{}, false
 	}
-	a, ok := info.Extra["access"].(store.Access)
+	a, ok := info.Extra["access"].(connection.Access)
 	return a, ok
 }
 
@@ -181,7 +187,7 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 		span.SetAttributes(attribute.String("apotek.connection_id", a.ConnectionID))
 
 		inputs, _ := json.Marshal(in)
-		call := store.ToolCall{
+		call := activity.ToolCall{
 			CalledAt:     started,
 			ConnectionID: a.ConnectionID,
 			AdminEmail:   a.AdminEmail,
@@ -201,33 +207,38 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 			call.DurationMS = int(s.now().Sub(started).Milliseconds())
 			span.SetAttributes(attribute.String("apotek.outcome", outcome))
 			// The log write must not be lost with the request's context.
-			if err := s.store.LogToolCall(context.WithoutCancel(ctx), call); err != nil {
+			logCtx := context.WithoutCancel(ctx)
+			if err := s.activity.LogToolCall(logCtx, call); err != nil {
 				slog.ErrorContext(ctx, "Logging a tool call", "error", err, "tool", t.Name)
+				return
+			}
+			if err := s.conns.Touch(logCtx, call.ConnectionID, call.CalledAt); err != nil {
+				slog.ErrorContext(ctx, "Recording a connection's last use", "error", err, "tool", t.Name)
 			}
 		}
 
 		if !slices.Contains(a.Scopes, t.Scope) {
-			finish(store.OutcomeRefused, "missing scope "+t.Scope)
+			finish(activity.OutcomeRefused, "missing scope "+t.Scope)
 			return errorResult("This connection doesn't allow " + t.Name + ". Reconnect with \"Baca dan ubah\" to use it."), nil, nil
 		}
 
 		if msg, err := s.rateLimited(ctx, a.ConnectionID, t.Live); err != nil {
 			slog.ErrorContext(ctx, "Checking the rate limit", "error", err)
-			finish(store.OutcomeError, "rate limit check failed")
+			finish(activity.OutcomeError, "rate limit check failed")
 			return errorResult("The request could not be checked. Try again in a moment."), nil, nil
 		} else if msg != "" {
-			finish(store.OutcomeRateLimited, msg)
+			finish(activity.OutcomeRateLimited, msg)
 			return errorResult(msg), nil, nil
 		}
 
-		admin, err := roles.IsAdmin(ctx, s.roles, a.AdminEmail)
+		admin, err := auth.IsAdmin(ctx, s.roles, a.AdminEmail)
 		if err != nil {
 			slog.WarnContext(ctx, "Checking the admin role", "error", err)
-			finish(store.OutcomeRefused, "role could not be checked")
+			finish(activity.OutcomeRefused, "role could not be checked")
 			return errorResult("Your access could not be checked right now, so the request was refused. Try again in a moment."), nil, nil
 		}
 		if !admin {
-			finish(store.OutcomeRefused, "not an admin")
+			finish(activity.OutcomeRefused, "not an admin")
 			return errorResult("Only admins of Apotek Aulia Farma can use this. Your account is no longer an admin."), nil, nil
 		}
 
@@ -240,20 +251,20 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 			}
 			span.RecordError(err)
 			slog.WarnContext(ctx, "Tool call failed", "tool", t.Name, "error", err)
-			finish(store.OutcomeError, msg)
+			finish(activity.OutcomeError, msg)
 			return errorResult(msg), nil, nil
 		}
 
 		text, err := json.Marshal(out)
 		if err != nil {
-			finish(store.OutcomeError, "encode result")
+			finish(activity.OutcomeError, "encode result")
 			return errorResult("Something went wrong. Try again in a moment."), nil, nil
 		}
-		if len(text) > maxResultChars {
-			finish(store.OutcomeError, "result too large")
+		if len(text) > MaxResultChars {
+			finish(activity.OutcomeError, "result too large")
 			return errorResult("The result is too large. Ask for a smaller page (pageSize)."), nil, nil
 		}
-		finish(store.OutcomeOK, "")
+		finish(activity.OutcomeOK, "")
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}, nil, nil
 	}
 }
@@ -262,7 +273,7 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 // the last minute.
 func (s *Server) rateLimited(ctx context.Context, connectionID string, live bool) (string, error) {
 	since := s.now().Add(-time.Minute)
-	n, err := s.store.RecentCalls(ctx, connectionID, since, false)
+	n, err := s.activity.RecentCalls(ctx, connectionID, since, false)
 	if err != nil {
 		return "", err
 	}
@@ -270,7 +281,7 @@ func (s *Server) rateLimited(ctx context.Context, connectionID string, live bool
 		return fmt.Sprintf("Too many requests: at most %d a minute. Wait a minute and try again.", callsPerMinute), nil
 	}
 	if live {
-		n, err := s.store.RecentCalls(ctx, connectionID, since, true)
+		n, err := s.activity.RecentCalls(ctx, connectionID, since, true)
 		if err != nil {
 			return "", err
 		}

@@ -1,50 +1,44 @@
-package store
+package connection
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/luikyv/go-oidc/pkg/goidc"
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/turfaa/apotek-mcp/internal/telemetry"
 )
 
-var (
-	ErrNotFound = errors.New("not found")
-	// ErrDecided is returned when a connect request was already decided.
-	ErrDecided = errors.New("the connect request was already decided")
-)
+// Database keeps connect requests, connections and token hashes in Postgres.
+type Database struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+}
 
-// ConnectRequest is a pending connect request, as the connect page shows it.
-type ConnectRequest struct {
-	ID              string
-	ClientID        string
-	RedirectURI     string
-	RequestedScopes string
-	Decision        string
-	CreatedAt       time.Time
-	ExpiresAt       time.Time
+func NewDatabase(pool *pgxpool.Pool) *Database {
+	return &Database{pool: pool, now: time.Now}
 }
 
 // ConnectRequest returns a pending, unexpired connect request.
-func (s *Store) ConnectRequest(ctx context.Context, id string) (_ ConnectRequest, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.ConnectRequest")
+func (d *Database) ConnectRequest(ctx context.Context, id string) (_ ConnectRequest, err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.ConnectRequest")
 	defer telemetry.EndSpan(span, &err)
 
 	var (
 		data []byte
 		r    = ConnectRequest{ID: id}
 	)
-	err = s.pool.QueryRow(ctx, `
+	err = d.pool.QueryRow(ctx, `
 		SELECT client_id, decision, session, created_at, expires_at FROM oauth_requests
 		WHERE id = $1 AND status = 'pending' AND expires_at > $2`,
-		id, s.now()).Scan(&r.ClientID, &r.Decision, &data, &r.CreatedAt, &r.ExpiresAt)
+		id, d.now()).Scan(&r.ClientID, &r.Decision, &data, &r.CreatedAt, &r.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ConnectRequest{}, ErrNotFound
 	}
@@ -62,20 +56,20 @@ func (s *Store) ConnectRequest(ctx context.Context, id string) (_ ConnectRequest
 }
 
 // Decide records the admin's answer to a pending connect request, once.
-func (s *Store) Decide(ctx context.Context, id string, d Decision) (err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.Decide", attribute.String("apotek.decision", d.Decision))
+func (d *Database) Decide(ctx context.Context, id string, dec Decision) (err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.Decide", attribute.String("apotek.decision", dec.Decision))
 	defer telemetry.EndSpan(span, &err)
 
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := d.pool.Exec(ctx, `
 		UPDATE oauth_requests
 		SET decision = $2, decided_by_email = $3, decided_by_name = $4, granted_scopes = $5, decided_at = $6, completion_hash = $7
 		WHERE id = $1 AND status = 'pending' AND decision = '' AND expires_at > $6`,
-		id, d.Decision, d.Email, d.Name, d.GrantedScopes, s.now(), d.CompletionHash)
+		id, dec.Decision, dec.Email, dec.Name, dec.GrantedScopes, d.now(), dec.CompletionHash)
 	if err != nil {
 		return fmt.Errorf("decide connect request: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		if _, err := s.ConnectRequest(ctx, id); err != nil {
+		if _, err := d.ConnectRequest(ctx, id); err != nil {
 			return err
 		}
 		return ErrDecided
@@ -83,36 +77,22 @@ func (s *Store) Decide(ctx context.Context, id string, d Decision) (err error) {
 	return nil
 }
 
-// Connection is an assistant connected by an admin.
-type Connection struct {
-	ID         string     `json:"id"`
-	ClientID   string     `json:"clientId"`
-	ClientName string     `json:"clientName"`
-	AdminEmail string     `json:"adminEmail"`
-	AdminName  string     `json:"adminName"`
-	Scopes     string     `json:"scopes"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	LastUsedAt *time.Time `json:"lastUsedAt"`
-	EndedAt    *time.Time `json:"endedAt"`
-	EndReason  string     `json:"endReason"`
-}
-
 // Connections lists the connections that are still active, plus the ones that
 // ended in the last 30 days, newest first.
-func (s *Store) Connections(ctx context.Context) (_ []Connection, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.Connections")
+func (d *Database) Connections(ctx context.Context) (_ []Connection, err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.Connections")
 	defer telemetry.EndSpan(span, &err)
 
 	// A connection whose code was never redeemed is not shown: the
 	// assistant never finished connecting.
-	rows, err := s.pool.Query(ctx, `
+	rows, err := d.pool.Query(ctx, `
 		SELECT c.id, c.client_id, c.client_name, c.admin_email, c.admin_name, c.scopes,
 		       c.created_at, c.last_used_at, c.ended_at, c.end_reason
 		FROM connections c
 		WHERE (c.ended_at IS NULL OR c.ended_at > $1)
 		  AND (c.grant_data->>'auth_code_consumed_at') IS NOT NULL
 		ORDER BY c.ended_at IS NOT NULL, c.created_at DESC`,
-		s.now().Add(-30*24*time.Hour))
+		d.now().Add(-30*24*time.Hour))
 	if err != nil {
 		return nil, fmt.Errorf("list connections: %w", err)
 	}
@@ -131,15 +111,15 @@ func (s *Store) Connections(ctx context.Context) (_ []Connection, err error) {
 
 // EndConnection ends a connection now: its tokens stop working at once.
 // Ending one that already ended changes nothing.
-func (s *Store) EndConnection(ctx context.Context, id, reason, by string) (err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.EndConnection", attribute.String("apotek.end_reason", reason))
+func (d *Database) EndConnection(ctx context.Context, id, reason, by string) (err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.EndConnection", attribute.String("apotek.end_reason", reason))
 	defer telemetry.EndSpan(span, &err)
 
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := d.pool.Exec(ctx, `
 		UPDATE connections SET ended_at = COALESCE(ended_at, $2),
 			end_reason = CASE WHEN ended_at IS NULL THEN $3 ELSE end_reason END,
 			ended_by = CASE WHEN ended_at IS NULL THEN $4 ELSE ended_by END
-		WHERE id = $1`, id, s.now(), reason, by)
+		WHERE id = $1`, id, d.now(), reason, by)
 	if err != nil {
 		return fmt.Errorf("end connection: %w", err)
 	}
@@ -149,22 +129,21 @@ func (s *Store) EndConnection(ctx context.Context, id, reason, by string) (err e
 	return nil
 }
 
-// Access is what a valid access token grants.
-type Access struct {
-	ConnectionID string
-	ClientID     string
-	ClientName   string
-	AdminEmail   string
-	AdminName    string
-	Scopes       []string
-	Resources    []string
-	ExpiresAt    time.Time
+// Touch records that a connection was used.
+func (d *Database) Touch(ctx context.Context, id string, at time.Time) (err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.Touch")
+	defer telemetry.EndSpan(span, &err)
+
+	if _, err := d.pool.Exec(ctx, `UPDATE connections SET last_used_at = $2 WHERE id = $1`, id, at); err != nil {
+		return fmt.Errorf("touch connection: %w", err)
+	}
+	return nil
 }
 
 // AccessToken checks an access token: it must exist, be unexpired and
 // unrevoked, and its connection must not have ended.
-func (s *Store) AccessToken(ctx context.Context, value string) (_ Access, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.AccessToken")
+func (d *Database) AccessToken(ctx context.Context, value string) (_ Access, err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.AccessToken")
 	defer telemetry.EndSpan(span, &err)
 
 	var (
@@ -172,10 +151,10 @@ func (s *Store) AccessToken(ctx context.Context, value string) (_ Access, err er
 		data    []byte
 		endedAt *time.Time
 	)
-	err = s.pool.QueryRow(ctx, `
+	err = d.pool.QueryRow(ctx, `
 		SELECT t.token_data, t.expires_at, c.id, c.client_id, c.client_name, c.admin_email, c.admin_name, c.ended_at
 		FROM tokens t JOIN connections c ON c.id = t.connection_id
-		WHERE t.hash = $1 AND t.kind = 'access_token'`, hash(value)).
+		WHERE t.hash = $1 AND t.kind = 'access_token'`, Hash(value)).
 		Scan(&data, &a.ExpiresAt, &a.ConnectionID, &a.ClientID, &a.ClientName, &a.AdminEmail, &a.AdminName, &endedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Access{}, ErrNotFound
@@ -183,7 +162,7 @@ func (s *Store) AccessToken(ctx context.Context, value string) (_ Access, err er
 	if err != nil {
 		return Access{}, fmt.Errorf("load access token: %w", err)
 	}
-	if endedAt != nil || !s.now().Before(a.ExpiresAt) {
+	if endedAt != nil || !d.now().Before(a.ExpiresAt) {
 		return Access{}, ErrNotFound
 	}
 
@@ -200,18 +179,29 @@ func (s *Store) AccessToken(ctx context.Context, value string) (_ Access, err er
 	return a, nil
 }
 
-func splitScopes(s string) []string {
-	var out []string
-	start := -1
-	for i := 0; i <= len(s); i++ {
-		if i == len(s) || s[i] == ' ' {
-			if start >= 0 {
-				out = append(out, s[start:i])
-				start = -1
-			}
-		} else if start < 0 {
-			start = i
+// Purge deletes what is no longer needed: expired connect requests, codes and
+// access tokens a day after they expired, and tokens of connections that
+// ended a day ago.
+func (d *Database) Purge(ctx context.Context) (err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.Purge")
+	defer telemetry.EndSpan(span, &err)
+
+	now := d.now()
+	for _, q := range []struct {
+		name, sql string
+		arg       time.Time
+	}{
+		{"connect requests", `DELETE FROM oauth_requests WHERE expires_at < $1`, now},
+		{"expired tokens", `DELETE FROM tokens WHERE kind <> 'refresh_token' AND expires_at < $1`, now.Add(-24 * time.Hour)},
+		{"tokens of ended connections", `DELETE FROM tokens WHERE connection_id IN (SELECT id FROM connections WHERE ended_at < $1)`, now.Add(-24 * time.Hour)},
+	} {
+		tag, err := d.pool.Exec(ctx, q.sql, q.arg)
+		if err != nil {
+			return fmt.Errorf("purge %s: %w", q.name, err)
+		}
+		if n := tag.RowsAffected(); n > 0 {
+			slog.InfoContext(ctx, "Purged", "what", q.name, "rows", n)
 		}
 	}
-	return slices.Compact(out)
+	return nil
 }

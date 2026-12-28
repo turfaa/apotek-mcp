@@ -1,7 +1,8 @@
-// Package roles asks vmedis-proxy-api for a user's current role. Every tool
+// Package auth decides who may do what: it asks vmedis-proxy-api for a user's
+// current role, and guards the internal API. Every tool
 // call and every connect decision checks it live (FR-1): a role is never
 // taken from a token, a session or a request header.
-package roles
+package auth
 
 import (
 	"bytes"
@@ -19,7 +20,7 @@ import (
 	"github.com/turfaa/apotek-mcp/internal/telemetry"
 )
 
-const Admin = "admin"
+const roleAdmin = "admin"
 
 // ErrUnavailable means the role couldn't be checked; the caller must refuse.
 var ErrUnavailable = errors.New("the user's role could not be checked")
@@ -44,7 +45,7 @@ func NewClient(baseURL string) *Client {
 // Role returns the user's current role. vmedis-proxy-api caches roles for a
 // minute, so a demoted admin is refused at most about a minute later.
 func (c *Client) Role(ctx context.Context, email string) (_ string, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "roles.Client.Role")
+	ctx, span := telemetry.StartSpan(ctx, "auth.Client.Role")
 	defer telemetry.EndSpan(span, &err)
 
 	if email == "" {
@@ -91,5 +92,5 @@ func IsAdmin(ctx context.Context, c Checker, email string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return role == Admin, nil
+	return role == roleAdmin, nil
 }

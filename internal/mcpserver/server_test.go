@@ -11,23 +11,23 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/turfaa/apotek-mcp/internal/oauth"
-	"github.com/turfaa/apotek-mcp/internal/store"
+	"github.com/turfaa/apotek-mcp/internal/activity"
+	"github.com/turfaa/apotek-mcp/internal/connection"
 )
 
 const resource = "https://mcp.example/mcp"
 
 type fakeStore struct {
-	access store.Access
+	access connection.Access
 	recent int
 	live   int
-	logged []store.ToolCall
+	logged []activity.ToolCall
 }
 
-func (f *fakeStore) AccessToken(_ context.Context, v string) (store.Access, error) {
+func (f *fakeStore) AccessToken(_ context.Context, v string) (connection.Access, error) {
 	f.access.ExpiresAt = time.Now().Add(time.Hour)
 	if v != "good" {
-		return store.Access{}, store.ErrNotFound
+		return connection.Access{}, connection.ErrNotFound
 	}
 	return f.access, nil
 }
@@ -39,10 +39,12 @@ func (f *fakeStore) RecentCalls(_ context.Context, _ string, _ time.Time, liveOn
 	return f.recent, nil
 }
 
-func (f *fakeStore) LogToolCall(_ context.Context, c store.ToolCall) error {
+func (f *fakeStore) LogToolCall(_ context.Context, c activity.ToolCall) error {
 	f.logged = append(f.logged, c)
 	return nil
 }
+
+func (f *fakeStore) Touch(context.Context, string, time.Time) error { return nil }
 
 type fakeRoles map[string]string
 
@@ -54,8 +56,8 @@ func (f fakeRoles) Role(_ context.Context, email string) (string, error) {
 }
 
 func TestVerifyRefusesAnotherAudience(t *testing.T) {
-	st := &fakeStore{access: store.Access{ConnectionID: "c", AdminEmail: "a@example.com", Scopes: []string{oauth.ScopeRead}, Resources: []string{"https://other.example/mcp"}}}
-	s := New(resource, st, fakeRoles{}, nil)
+	st := &fakeStore{access: connection.Access{ConnectionID: "c", AdminEmail: "a@example.com", Scopes: []string{connection.ScopeRead}, Resources: []string{"https://other.example/mcp"}}}
+	s := New(resource, st, st, fakeRoles{}, nil)
 	if _, err := s.verify(context.Background(), "good", nil); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("token for another resource: %v", err)
 	}
@@ -96,36 +98,36 @@ func callTool(t *testing.T, s *Server, st *fakeStore, tool Tool) (*mcp.CallToolR
 }
 
 func TestReadOnlyConnectionCantWrite(t *testing.T) {
-	st := &fakeStore{access: store.Access{ConnectionID: "c", AdminEmail: "a@example.com", Scopes: []string{oauth.ScopeRead}, Resources: []string{resource}}}
-	s := New(resource, st, fakeRoles{"a@example.com": "admin"}, nil)
-	write := Tool{Name: "update_something", Scope: oauth.ScopeWrite, Write: true}
+	st := &fakeStore{access: connection.Access{ConnectionID: "c", AdminEmail: "a@example.com", Scopes: []string{connection.ScopeRead}, Resources: []string{resource}}}
+	s := New(resource, st, st, fakeRoles{"a@example.com": "admin"}, nil)
+	write := Tool{Name: "update_something", Scope: connection.ScopeWrite, Write: true}
 	res, ran := callTool(t, s, st, write)
 	if ran || !res.IsError {
 		t.Fatalf("read-only connection ran a write tool")
 	}
-	if got := st.logged[len(st.logged)-1]; got.Outcome != store.OutcomeRefused || got.Kind != "write" {
+	if got := st.logged[len(st.logged)-1]; got.Outcome != activity.OutcomeRefused || got.Kind != "write" {
 		t.Fatalf("logged %+v", got)
 	}
 }
 
 func TestToolCallRefusals(t *testing.T) {
-	read := Tool{Name: "search_drugs", Scope: oauth.ScopeRead, Live: true}
+	read := Tool{Name: "search_drugs", Scope: connection.ScopeRead, Live: true}
 	for name, tc := range map[string]struct {
 		role         fakeRoles
 		recent, live int
 		outcome      string
 	}{
-		"admin":            {fakeRoles{"a@example.com": "admin"}, 0, 0, store.OutcomeOK},
-		"staff":            {fakeRoles{"a@example.com": "staff"}, 0, 0, store.OutcomeRefused},
-		"role unavailable": {fakeRoles{}, 0, 0, store.OutcomeRefused},
-		"rate limited":     {fakeRoles{"a@example.com": "admin"}, 60, 0, store.OutcomeRateLimited},
-		"live limited":     {fakeRoles{"a@example.com": "admin"}, 10, 10, store.OutcomeRateLimited},
+		"admin":            {fakeRoles{"a@example.com": "admin"}, 0, 0, activity.OutcomeOK},
+		"staff":            {fakeRoles{"a@example.com": "staff"}, 0, 0, activity.OutcomeRefused},
+		"role unavailable": {fakeRoles{}, 0, 0, activity.OutcomeRefused},
+		"rate limited":     {fakeRoles{"a@example.com": "admin"}, 60, 0, activity.OutcomeRateLimited},
+		"live limited":     {fakeRoles{"a@example.com": "admin"}, 10, 10, activity.OutcomeRateLimited},
 	} {
 		t.Run(name, func(t *testing.T) {
-			st := &fakeStore{recent: tc.recent, live: tc.live, access: store.Access{ConnectionID: "c", AdminEmail: "a@example.com", Scopes: []string{oauth.ScopeRead}, Resources: []string{resource}}}
-			s := New(resource, st, tc.role, nil)
+			st := &fakeStore{recent: tc.recent, live: tc.live, access: connection.Access{ConnectionID: "c", AdminEmail: "a@example.com", Scopes: []string{connection.ScopeRead}, Resources: []string{resource}}}
+			s := New(resource, st, st, tc.role, nil)
 			_, ran := callTool(t, s, st, read)
-			if ran != (tc.outcome == store.OutcomeOK) {
+			if ran != (tc.outcome == activity.OutcomeOK) {
 				t.Fatalf("ran = %v", ran)
 			}
 			if len(st.logged) != 1 || st.logged[0].Outcome != tc.outcome {

@@ -1,14 +1,11 @@
-// Package store keeps the service's state in Postgres: connect requests,
-// connections (OAuth grants), token hashes and the tool call log. It
-// implements the storage interfaces of go-oidc (see oauth.go).
-package store
+// Package database opens the service's Postgres database and migrates it. The
+// queries live with the domain they belong to, each in its package's db.go.
+package database
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
@@ -18,22 +15,13 @@ import (
 	"github.com/turfaa/apotek-mcp/migrations"
 )
 
-type Store struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
-}
-
-func Open(ctx context.Context, databaseURL string) (*Store, error) {
+func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	return &Store{pool: pool, now: time.Now}, nil
+	return pool, nil
 }
-
-func (s *Store) Close() { s.pool.Close() }
-
-func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 // Migrate applies the embedded migrations, up (n = 0: all) or down (n < 0).
 func Migrate(databaseURL string, steps int) error {
@@ -66,11 +54,4 @@ func trimScheme(u string) string {
 		}
 	}
 	return u
-}
-
-// hash is how codes and tokens are kept: SHA-256 of the value. They are long
-// random strings, so a plain hash can't be reversed by guessing.
-func hash(value string) []byte {
-	sum := sha256.Sum256([]byte(value))
-	return sum[:]
 }

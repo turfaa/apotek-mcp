@@ -1,4 +1,4 @@
-package mcpserver
+package drug
 
 import (
 	"encoding/json"

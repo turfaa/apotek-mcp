@@ -20,10 +20,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/turfaa/apotek-mcp/internal/auth"
 	"github.com/turfaa/apotek-mcp/internal/config"
-	"github.com/turfaa/apotek-mcp/internal/roles"
+	"github.com/turfaa/apotek-mcp/internal/database"
+	"github.com/turfaa/apotek-mcp/internal/oauth"
 	"github.com/turfaa/apotek-mcp/internal/server"
-	"github.com/turfaa/apotek-mcp/internal/store"
 )
 
 // These tests run the whole service against a real Postgres. Set
@@ -78,14 +79,14 @@ func setup(t *testing.T) *env {
 	noRedirects = newBrowser()
 
 	ctx := context.Background()
-	if err := store.Migrate(dsn, 0); err != nil {
+	if err := database.Migrate(dsn, 0); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(ctx, dsn)
+	pool, err := database.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(st.Close)
+	t.Cleanup(pool.Close)
 
 	e.vmedis = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -134,7 +135,7 @@ func setup(t *testing.T) *env {
 	}
 	e.mcpURL = cfg.MCPURL()
 
-	h, err := server.New(cfg, st, roles.NewClient(cfg.VmedisProxyURL), transport)
+	h, err := server.New(cfg, pool, auth.NewClient(cfg.VmedisProxyURL), transport)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -922,25 +923,27 @@ func TestRefusals(t *testing.T) {
 	t.Run("replayed JWT ID", func(t *testing.T) {
 		ctx := context.Background()
 		dsn := os.Getenv("TEST_DATABASE_URL")
-		replicaA, err := store.Open(ctx, dsn)
+		poolA, err := database.Open(ctx, dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer replicaA.Close()
-		replicaB, err := store.Open(ctx, dsn)
+		defer poolA.Close()
+		replicaA := oauth.NewDatabase(poolA)
+		poolB, err := database.Open(ctx, dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer replicaB.Close()
+		defer poolB.Close()
+		replicaB := oauth.NewDatabase(poolB)
 
 		jti := rand.Text()
 		if err := replicaA.ConsumeJTI(ctx, jti); err != nil {
 			t.Fatalf("first use: %v", err)
 		}
-		if err := replicaA.ConsumeJTI(ctx, jti); !errors.Is(err, store.ErrJTIUsed) {
+		if err := replicaA.ConsumeJTI(ctx, jti); !errors.Is(err, oauth.ErrJTIUsed) {
 			t.Fatalf("reuse on the same replica: %v", err)
 		}
-		if err := replicaB.ConsumeJTI(ctx, jti); !errors.Is(err, store.ErrJTIUsed) {
+		if err := replicaB.ConsumeJTI(ctx, jti); !errors.Is(err, oauth.ErrJTIUsed) {
 			t.Fatalf("reuse on the other replica: %v", err)
 		}
 		if err := replicaB.ConsumeJTI(ctx, ""); err == nil {

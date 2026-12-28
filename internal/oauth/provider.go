@@ -29,20 +29,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/luikyv/go-oidc/pkg/goidc"
 	"github.com/luikyv/go-oidc/pkg/provider"
 
-	"github.com/turfaa/apotek-mcp/internal/store"
-)
-
-// Scopes.
-const (
-	ScopeRead          = "apotek.read"
-	ScopeWrite         = "apotek.write"
-	ScopeOfflineAccess = "offline_access"
+	"github.com/turfaa/apotek-mcp/internal/connection"
 )
 
 const (
@@ -68,7 +60,7 @@ type Server struct {
 	handler http.Handler
 }
 
-func New(cfg Config, st *store.Store) (*Server, error) {
+func New(cfg Config, conns *connection.Database, jtis *Database) (*Server, error) {
 	// No ID tokens are issued (there's no openid scope), but the library
 	// needs a signing key. It never leaves this process.
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -81,20 +73,20 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	op, err := provider.New(
 		provider.Config{
 			Issuer:      cfg.Issuer,
-			Manager:     st,
+			Manager:     conns,
 			JWKS:        func(context.Context) (goidc.JSONWebKeySet, error) { return jwks, nil },
 			IDTokenAlgs: []goidc.SignatureAlgorithm{goidc.SigAlgES256},
 		},
 		provider.WithScopes(
-			goidc.NewScope(ScopeRead),
-			goidc.NewScope(ScopeWrite),
-			goidc.NewScope(ScopeOfflineAccess),
+			goidc.NewScope(connection.ScopeRead),
+			goidc.NewScope(connection.ScopeWrite),
+			goidc.NewScope(connection.ScopeOfflineAccess),
 		),
 		provider.WithNoneAuthn(),
 		provider.WithDefaultAuthn(goidc.AuthnMethodNone),
 		provider.WithRPMetadataChoices(),
 		provider.WithAuthCodeGrant(
-			provider.AuthCodeGrantConfig{Manager: st, ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode}},
+			provider.AuthCodeGrantConfig{Manager: conns, ResponseTypes: []goidc.ResponseType{goidc.ResponseTypeCode}},
 			provider.WithPKCE([]goidc.CodeChallengeMethod{goidc.CodeChallengeMethodSHA256}, provider.WithPKCERequired()),
 			provider.WithIssuerResponseParameter(),
 			provider.WithAuthPolicies(goidc.NewPolicy("dashboard",
@@ -103,7 +95,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 			)),
 		),
 		provider.WithAuthSessionLifetime(connectRequestSecs),
-		provider.WithRefreshTokenGrant(st,
+		provider.WithRefreshTokenGrant(conns,
 			provider.WithRefreshTokenRotation(),
 			provider.WithRefreshTokenLifetime(refreshTokenLifetimeSecs),
 		),
@@ -111,14 +103,14 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 			func(context.Context, *goidc.Grant, *goidc.Client) goidc.TokenOptions {
 				return goidc.NewOpaqueTokenOptions(accessTokenLifetimeSecs)
 			},
-			provider.WithOpaqueTokens(st),
+			provider.WithOpaqueTokens(conns),
 		),
 		provider.WithResourceIndicators([]goidc.ResourceIndicator{cfg.Resource}),
 		provider.WithLocalhostRedirectURIs(),
 		// No flow we enable takes a client-signed JWT today (clients are
 		// public, without request objects or DPoP), but if one is turned on,
 		// its JWTs are single use across replicas.
-		provider.WithJTIConsumer(st.ConsumeJTI),
+		provider.WithJTIConsumer(jtis.ConsumeJTI),
 		provider.WithClientIDMetadataDocument(newClientCache(),
 			provider.WithCIMDHTTPClient(func(context.Context) *http.Client { return documents }),
 			provider.WithCIMDClientHandler(handleClient),
@@ -171,7 +163,7 @@ func metadata(op http.Handler) http.Handler {
 		for _, k := range []string{"claim_types_supported", "id_token_signing_alg_values_supported", "jwks_uri", "subject_types_supported", "userinfo_endpoint", "claims_supported", "claims_parameter_supported"} {
 			delete(m, k)
 		}
-		m["scopes_supported"] = []string{ScopeRead, ScopeWrite, ScopeOfflineAccess}
+		m["scopes_supported"] = []string{connection.ScopeRead, connection.ScopeWrite, connection.ScopeOfflineAccess}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		_ = json.NewEncoder(w).Encode(m)
@@ -204,13 +196,13 @@ func authenticate(cfg Config) goidc.AuthnFunc {
 			as.Store = map[string]any{}
 		}
 
-		d := store.DecisionOf(as)
+		d := connection.DecisionOf(as)
 		if d.Decision == "" {
 			// Bind the request to this browser, once: a later visit (anyone
 			// opening /authorize/{id}) mustn't move it to another browser.
 			if _, ok := as.Store[storeBrowserHash]; !ok {
 				value := rand.Text()
-				as.Store[storeBrowserHash] = hex.EncodeToString(store.Hash(value))
+				as.Store[storeBrowserHash] = hex.EncodeToString(connection.Hash(value))
 				http.SetCookie(w, &http.Cookie{
 					Name:     cookieName,
 					Value:    value,
@@ -241,15 +233,15 @@ func authenticate(cfg Config) goidc.AuthnFunc {
 		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
 
 		switch d.Decision {
-		case store.DecisionApproved:
+		case connection.DecisionApproved:
 			if d.Email == "" {
 				return goidc.StatusFailure, errors.New("approved without an admin")
 			}
 			as.Subject = d.Email
 			as.Username = d.Name
-			as.GrantedScopes = GrantedScopes(d.GrantedScopes, as.Scopes)
+			as.GrantedScopes = connection.GrantedScopes(d.GrantedScopes, as.Scopes)
 			as.GrantedResources = goidc.Resources{cfg.Resource}
-			as.Store[store.StoreClientName] = ClientName(c)
+			as.Store[connection.StoreClientName] = connection.ClientName(c)
 			return goidc.StatusSuccess, nil
 		default:
 			return goidc.StatusFailure, goidc.NewError(goidc.ErrorCodeAccessDenied, "the connection was refused")
@@ -268,37 +260,7 @@ func sameBrowser(r *http.Request, cookieName string, as *goidc.AuthnSession) boo
 }
 
 func matchesHash(value string, want []byte) bool {
-	return value != "" && len(want) > 0 && subtle.ConstantTimeCompare(store.Hash(value), want) == 1
-}
-
-// GrantedScopes is what a connection gets: the admin's choice, never more
-// than the client asked for, plus offline_access when the client asked for
-// it. A client that asked for none of our scopes gets the admin's choice.
-func GrantedScopes(chosen, requested string) string {
-	req := strings.Fields(requested)
-	askedForAny := slices.Contains(req, ScopeRead) || slices.Contains(req, ScopeWrite)
-	var scopes []string
-	for _, s := range strings.Fields(chosen) {
-		if !askedForAny || slices.Contains(req, s) || (s == ScopeRead && slices.Contains(req, ScopeWrite)) {
-			scopes = append(scopes, s)
-		}
-	}
-	if slices.Contains(req, ScopeOfflineAccess) {
-		scopes = append(scopes, ScopeOfflineAccess)
-	}
-	return strings.Join(scopes, " ")
-}
-
-// ClientName is the name the connect page and the connection list show:
-// the document's client_name, or its host.
-func ClientName(c *goidc.Client) string {
-	if c.Name != "" {
-		return c.Name
-	}
-	if u, err := url.Parse(c.ID); err == nil {
-		return u.Host
-	}
-	return c.ID
+	return value != "" && len(want) > 0 && subtle.ConstantTimeCompare(connection.Hash(value), want) == 1
 }
 
 // Client resolves a client ID (fetching its document when needed).

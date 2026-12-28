@@ -10,16 +10,19 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/jackc/pgx/v5/pgxpool"
+	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/turfaa/apotek-mcp/internal/activity"
+	"github.com/turfaa/apotek-mcp/internal/auth"
 	"github.com/turfaa/apotek-mcp/internal/config"
-	"github.com/turfaa/apotek-mcp/internal/internalapi"
+	"github.com/turfaa/apotek-mcp/internal/connection"
+	"github.com/turfaa/apotek-mcp/internal/drug"
 	"github.com/turfaa/apotek-mcp/internal/mcpserver"
 	"github.com/turfaa/apotek-mcp/internal/oauth"
-	"github.com/turfaa/apotek-mcp/internal/roles"
-	"github.com/turfaa/apotek-mcp/internal/store"
+	"github.com/turfaa/apotek-mcp/internal/vmedis"
 )
 
 // resourceMetadataPath is the protected resource metadata of /mcp (RFC 9728:
@@ -33,27 +36,28 @@ type Handlers struct {
 
 // New builds both handlers. transport fetches client metadata documents
 // (nil: the default).
-func New(cfg config.Config, st *store.Store, rc roles.Checker, transport http.RoundTripper) (Handlers, error) {
+func New(cfg config.Config, pool *pgxpool.Pool, rc auth.Checker, transport http.RoundTripper) (Handlers, error) {
+	conns := connection.NewDatabase(pool)
 	as, err := oauth.New(oauth.Config{
 		Issuer:     cfg.PublicURL,
 		Resource:   cfg.MCPURL(),
 		ConnectURL: cfg.DashboardURL + "/assistant/connect",
 		Transport:  transport,
-	}, st)
+	}, conns, oauth.NewDatabase(pool))
 	if err != nil {
 		return Handlers{}, err
 	}
 
-	vmedis := mcpserver.NewVmedis(cfg.VmedisProxyURL)
-	mcp := mcpserver.New(cfg.MCPURL(), st, rc, []mcpserver.Tool{
-		mcpserver.SearchDrugs(vmedis),
+	vmedisClient := vmedis.NewClient(cfg.VmedisProxyURL)
+	mcp := mcpserver.New(cfg.MCPURL(), conns, activity.NewDatabase(pool), rc, []mcpserver.Tool{
+		drug.SearchDrugs(vmedisClient),
 	})
 
-	health := healthHandler(st)
+	health := healthHandler(pool)
 
 	public := http.NewServeMux()
 	public.Handle("/mcp", mcp.Handler(cfg.PublicURL+resourceMetadataPath))
-	prm := auth.ProtectedResourceMetadataHandler(mcpserver.ResourceMetadata(cfg.MCPURL(), cfg.PublicURL))
+	prm := mcpauth.ProtectedResourceMetadataHandler(mcpserver.ResourceMetadata(cfg.MCPURL(), cfg.PublicURL))
 	public.Handle("GET "+resourceMetadataPath, prm)
 	public.Handle("GET /.well-known/oauth-protected-resource", prm)
 	public.Handle("/.well-known/oauth-authorization-server", as.Handler())
@@ -67,7 +71,7 @@ func New(cfg config.Config, st *store.Store, rc roles.Checker, transport http.Ro
 	public.HandleFunc("/", http.NotFound)
 
 	internal := http.NewServeMux()
-	internal.Handle("/internal/v1/", internalapi.New(cfg.InternalSecret, cfg.PublicURL, cfg.MCPURL(), st, rc, as).Routes())
+	internal.Handle("/internal/v1/", connection.NewHandler(auth.NewGuard(cfg.InternalSecret, rc), cfg.PublicURL, cfg.MCPURL(), conns, as).Routes())
 	internal.Handle("GET /health", health)
 	internal.HandleFunc("/", http.NotFound)
 
@@ -104,11 +108,11 @@ func limitBody(next http.Handler) http.Handler {
 	})
 }
 
-func healthHandler(st *store.Store) http.Handler {
+func healthHandler(pool *pgxpool.Pool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if err := st.Ping(ctx); err != nil {
+		if err := pool.Ping(ctx); err != nil {
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -118,9 +122,13 @@ func healthHandler(st *store.Store) http.Handler {
 
 // Run serves both listeners until ctx ends, then shuts them down, and purges
 // old data every hour meanwhile.
-func Run(ctx context.Context, cfg config.Config, st *store.Store, h Handlers) error {
+func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, h Handlers) error {
 	public := &http.Server{Addr: cfg.PublicAddr, Handler: h.Public, MaxHeaderBytes: 16 << 10, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	internal := &http.Server{Addr: cfg.InternalAddr, Handler: h.Internal, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
+
+	purgers := []interface{ Purge(context.Context) error }{
+		activity.NewDatabase(pool), connection.NewDatabase(pool), oauth.NewDatabase(pool),
+	}
 
 	g, ctx := errgroup.WithContext(ctx)
 	for _, s := range []*http.Server{public, internal} {
@@ -142,8 +150,10 @@ func Run(ctx context.Context, cfg config.Config, st *store.Store, h Handlers) er
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {
-			if err := st.Purge(ctx); err != nil && ctx.Err() == nil {
-				slog.Error("Purging old data", "error", err)
+			for _, d := range purgers {
+				if err := d.Purge(ctx); err != nil && ctx.Err() == nil {
+					slog.Error("Purging old data", "error", err)
+				}
 			}
 			select {
 			case <-ctx.Done():

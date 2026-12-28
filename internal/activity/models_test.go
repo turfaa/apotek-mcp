@@ -1,4 +1,4 @@
-package store
+package activity
 
 import "testing"
 

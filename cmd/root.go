@@ -10,10 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/turfaa/apotek-mcp/internal/auth"
 	"github.com/turfaa/apotek-mcp/internal/config"
-	"github.com/turfaa/apotek-mcp/internal/roles"
+	"github.com/turfaa/apotek-mcp/internal/database"
 	"github.com/turfaa/apotek-mcp/internal/server"
-	"github.com/turfaa/apotek-mcp/internal/store"
 	"github.com/turfaa/apotek-mcp/internal/telemetry"
 )
 
@@ -51,17 +51,17 @@ func Execute() error {
 				return fmt.Errorf("invalid config: %w", err)
 			}
 
-			st, err := store.Open(ctx, cfg.DatabaseURL)
+			pool, err := database.Open(ctx, cfg.DatabaseURL)
 			if err != nil {
 				return err
 			}
-			defer st.Close()
+			defer pool.Close()
 
-			h, err := server.New(cfg, st, roles.NewClient(cfg.VmedisProxyURL), nil)
+			h, err := server.New(cfg, pool, auth.NewClient(cfg.VmedisProxyURL), nil)
 			if err != nil {
 				return err
 			}
-			return server.Run(ctx, cfg, st, h)
+			return server.Run(ctx, cfg, pool, h)
 		},
 	})
 
@@ -75,7 +75,7 @@ func Execute() error {
 				if err != nil {
 					return err
 				}
-				return store.Migrate(cfg.DatabaseURL, 0)
+				return database.Migrate(cfg.DatabaseURL, 0)
 			},
 		},
 		&cobra.Command{
@@ -86,7 +86,7 @@ func Execute() error {
 				if err != nil {
 					return err
 				}
-				return store.Migrate(cfg.DatabaseURL, -1)
+				return database.Migrate(cfg.DatabaseURL, -1)
 			},
 		},
 	)

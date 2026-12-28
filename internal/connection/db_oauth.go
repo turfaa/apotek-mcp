@@ -1,4 +1,7 @@
-package store
+package connection
+
+// Storage for go-oidc: Database implements its AuthManager, GrantManager,
+// RefreshTokenManager and OpaqueTokenManager.
 
 import (
 	"context"
@@ -26,30 +29,13 @@ const (
 	storeEndReason = "_end_reason"
 )
 
-// Decision is the admin's answer on the connect page, read back into the
-// session when the browser returns to /authorize/{id}.
-type Decision struct {
-	Decision      string // approved or refused
-	Email         string
-	Name          string
-	GrantedScopes string
-	// CompletionHash is the SHA-256 of the secret only the deciding admin's
-	// browser gets: /authorize/{id} must present it.
-	CompletionHash []byte
-}
-
-const (
-	DecisionApproved = "approved"
-	DecisionRefused  = "refused"
-)
-
 // ---- goidc.AuthManager ----
 
 // SaveSession stores a connect request. Once the flow completes (success or
 // failure) the request can't be loaded again, so a callback URL can't be
 // replayed to mint another code.
-func (s *Store) SaveSession(ctx context.Context, as *goidc.AuthnSession) (err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.SaveSession")
+func (d *Database) SaveSession(ctx context.Context, as *goidc.AuthnSession) (err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.SaveSession")
 	defer telemetry.EndSpan(span, &err)
 
 	data, err := json.Marshal(as)
@@ -65,7 +51,7 @@ func (s *Store) SaveSession(ctx context.Context, as *goidc.AuthnSession) (err er
 		status = "failed"
 	}
 
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := d.pool.Exec(ctx, `
 		INSERT INTO oauth_requests (id, client_id, status, session, expires_at)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, session = EXCLUDED.session
@@ -82,19 +68,19 @@ func (s *Store) SaveSession(ctx context.Context, as *goidc.AuthnSession) (err er
 
 // Session returns a pending, unexpired connect request, with the admin's
 // decision (if any) in its Store.
-func (s *Store) Session(ctx context.Context, id string) (_ *goidc.AuthnSession, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.Session")
+func (d *Database) Session(ctx context.Context, id string) (_ *goidc.AuthnSession, err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.Session")
 	defer telemetry.EndSpan(span, &err)
 
 	var (
 		data []byte
-		d    Decision
+		dec  Decision
 	)
-	err = s.pool.QueryRow(ctx, `
+	err = d.pool.QueryRow(ctx, `
 		SELECT session, decision, decided_by_email, decided_by_name, granted_scopes, completion_hash
 		FROM oauth_requests
 		WHERE id = $1 AND status = 'pending' AND expires_at > $2`,
-		id, s.now()).Scan(&data, &d.Decision, &d.Email, &d.Name, &d.GrantedScopes, &d.CompletionHash)
+		id, d.now()).Scan(&data, &dec.Decision, &dec.Email, &dec.Name, &dec.GrantedScopes, &dec.CompletionHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, goidc.ErrNotFound
 	}
@@ -106,7 +92,7 @@ func (s *Store) Session(ctx context.Context, id string) (_ *goidc.AuthnSession, 
 	if err := json.Unmarshal(data, &as); err != nil {
 		return nil, fmt.Errorf("unmarshal session: %w", err)
 	}
-	SetDecision(&as, d)
+	SetDecision(&as, dec)
 	return &as, nil
 }
 
@@ -116,8 +102,8 @@ func (s *Store) Session(ctx context.Context, id string) (_ *goidc.AuthnSession, 
 // stored only as hashes. Redeeming a code and rotating a refresh token are
 // compare-and-set: of two concurrent requests with the same code or refresh
 // token, only one succeeds.
-func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) (err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.SaveGrant")
+func (d *Database) SaveGrant(ctx context.Context, g *goidc.Grant) (err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.SaveGrant")
 	defer telemetry.EndSpan(span, &err)
 
 	presented, _ := g.Store[storePresentedRefresh].(string)
@@ -138,7 +124,7 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) (err error) {
 		return fmt.Errorf("marshal grant: %w", err)
 	}
 
-	now := s.now()
+	now := d.now()
 	var endedAt *time.Time
 	if g.RevokedAt != 0 {
 		endedAt = &now
@@ -147,7 +133,7 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) (err error) {
 		}
 	}
 
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO connections (id, client_id, client_name, admin_email, admin_name, scopes, grant_data, created_at, ended_at, end_reason)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -161,7 +147,7 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) (err error) {
 		}
 
 		if g.AuthCode != "" {
-			codeHash := hash(g.AuthCode)
+			codeHash := Hash(g.AuthCode)
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO tokens (hash, kind, connection_id, expires_at)
 				VALUES ($1, 'auth_code', $2, $3)
@@ -181,7 +167,7 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) (err error) {
 		}
 
 		if g.RefreshToken != "" {
-			newHash := hash(g.RefreshToken)
+			newHash := Hash(g.RefreshToken)
 			if presented != "" && presented != hex.EncodeToString(newHash) {
 				old, err := hex.DecodeString(presented)
 				if err != nil {
@@ -213,21 +199,21 @@ func (s *Store) SaveGrant(ctx context.Context, g *goidc.Grant) (err error) {
 }
 
 // Grant returns a connection's grant, without its code or refresh token.
-func (s *Store) Grant(ctx context.Context, id string) (_ *goidc.Grant, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.Grant")
+func (d *Database) Grant(ctx context.Context, id string) (_ *goidc.Grant, err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.Grant")
 	defer telemetry.EndSpan(span, &err)
 
-	g, _, err := s.grantWhere(ctx, `c.id = $1`, id)
+	g, _, err := d.grantWhere(ctx, `c.id = $1`, id)
 	return g, err
 }
 
 // GrantByAuthCode returns the connection an authorization code was issued
 // for. The library rejects (and revokes the grant on) a code redeemed twice.
-func (s *Store) GrantByAuthCode(ctx context.Context, code string) (_ *goidc.Grant, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.GrantByAuthCode")
+func (d *Database) GrantByAuthCode(ctx context.Context, code string) (_ *goidc.Grant, err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.GrantByAuthCode")
 	defer telemetry.EndSpan(span, &err)
 
-	g, _, err := s.grantByToken(ctx, "auth_code", code)
+	g, _, err := d.grantByToken(ctx, "auth_code", code)
 	if err != nil {
 		return nil, err
 	}
@@ -241,16 +227,16 @@ func (s *Store) GrantByAuthCode(ctx context.Context, code string) (_ *goidc.Gran
 // GrantByRefreshToken returns the connection of a current refresh token.
 // A refresh token that was already rotated away is a sign it leaked: the
 // connection is ended, and the request fails with invalid_grant.
-func (s *Store) GrantByRefreshToken(ctx context.Context, token string) (_ *goidc.Grant, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.GrantByRefreshToken")
+func (d *Database) GrantByRefreshToken(ctx context.Context, token string) (_ *goidc.Grant, err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.GrantByRefreshToken")
 	defer telemetry.EndSpan(span, &err)
 
-	g, used, err := s.grantByToken(ctx, "refresh_token", token)
+	g, used, err := d.grantByToken(ctx, "refresh_token", token)
 	if err != nil {
 		return nil, err
 	}
 	if used {
-		if err := s.EndConnection(ctx, g.ID, "refresh_token_reused", ""); err != nil {
+		if err := d.EndConnection(ctx, g.ID, "refresh_token_reused", ""); err != nil {
 			return nil, err
 		}
 		return nil, goidc.ErrNotFound
@@ -263,17 +249,17 @@ func (s *Store) GrantByRefreshToken(ctx context.Context, token string) (_ *goidc
 	if g.Store == nil {
 		g.Store = map[string]any{}
 	}
-	g.Store[storePresentedRefresh] = hex.EncodeToString(hash(token))
+	g.Store[storePresentedRefresh] = hex.EncodeToString(Hash(token))
 	return g, nil
 }
 
-func (s *Store) grantByToken(ctx context.Context, kind, value string) (*goidc.Grant, bool, error) {
-	return s.grantWhere(ctx, `c.id = (SELECT connection_id FROM tokens WHERE hash = $1 AND kind = '`+kind+`')`, hash(value), kind)
+func (d *Database) grantByToken(ctx context.Context, kind, value string) (*goidc.Grant, bool, error) {
+	return d.grantWhere(ctx, `c.id = (SELECT connection_id FROM tokens WHERE hash = $1 AND kind = '`+kind+`')`, Hash(value), kind)
 }
 
 // grantWhere loads one grant. For a token lookup it also says whether the
 // token was already used.
-func (s *Store) grantWhere(ctx context.Context, where string, arg any, tokenKind ...string) (*goidc.Grant, bool, error) {
+func (d *Database) grantWhere(ctx context.Context, where string, arg any, tokenKind ...string) (*goidc.Grant, bool, error) {
 	usedExpr := "FALSE"
 	if len(tokenKind) > 0 {
 		usedExpr = `EXISTS (SELECT 1 FROM tokens t WHERE t.hash = $1 AND t.used_at IS NOT NULL)`
@@ -284,7 +270,7 @@ func (s *Store) grantWhere(ctx context.Context, where string, arg any, tokenKind
 		endedAt *time.Time
 		used    bool
 	)
-	err := s.pool.QueryRow(ctx, `SELECT c.grant_data, c.ended_at, `+usedExpr+` FROM connections c WHERE `+where, arg).
+	err := d.pool.QueryRow(ctx, `SELECT c.grant_data, c.ended_at, `+usedExpr+` FROM connections c WHERE `+where, arg).
 		Scan(&data, &endedAt, &used)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, goidc.ErrNotFound
@@ -306,8 +292,8 @@ func (s *Store) grantWhere(ctx context.Context, where string, arg any, tokenKind
 // ---- goidc.OpaqueTokenManager ----
 
 // SaveToken stores an access token by hash. The value is the token's ID.
-func (s *Store) SaveToken(ctx context.Context, t *goidc.Token) (err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.SaveToken")
+func (d *Database) SaveToken(ctx context.Context, t *goidc.Token) (err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.SaveToken")
 	defer telemetry.EndSpan(span, &err)
 
 	stored := *t
@@ -316,23 +302,23 @@ func (s *Store) SaveToken(ctx context.Context, t *goidc.Token) (err error) {
 	if err != nil {
 		return fmt.Errorf("marshal token: %w", err)
 	}
-	_, err = s.pool.Exec(ctx, `
+	_, err = d.pool.Exec(ctx, `
 		INSERT INTO tokens (hash, kind, connection_id, token_data, expires_at)
 		VALUES ($1, 'access_token', $2, $3, $4)
 		ON CONFLICT (hash) DO UPDATE SET token_data = EXCLUDED.token_data`,
-		hash(t.ID), t.GrantID, data, time.Unix(int64(t.ExpiresAt), 0))
+		Hash(t.ID), t.GrantID, data, time.Unix(int64(t.ExpiresAt), 0))
 	if err != nil {
 		return fmt.Errorf("save token: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) Token(ctx context.Context, value string) (_ *goidc.Token, err error) {
-	ctx, span := telemetry.StartSpan(ctx, "store.Store.Token")
+func (d *Database) Token(ctx context.Context, value string) (_ *goidc.Token, err error) {
+	ctx, span := telemetry.StartSpan(ctx, "connection.Database.Token")
 	defer telemetry.EndSpan(span, &err)
 
 	var data []byte
-	err = s.pool.QueryRow(ctx, `SELECT token_data FROM tokens WHERE hash = $1 AND kind = 'access_token'`, hash(value)).Scan(&data)
+	err = d.pool.QueryRow(ctx, `SELECT token_data FROM tokens WHERE hash = $1 AND kind = 'access_token'`, Hash(value)).Scan(&data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, goidc.ErrNotFound
 	}
@@ -374,6 +360,3 @@ func DecisionOf(as *goidc.AuthnSession) Decision {
 		}(),
 	}
 }
-
-// Hash is how one-time secrets are compared: SHA-256.
-func Hash(value string) []byte { return hash(value) }
