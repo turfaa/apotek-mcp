@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ func SearchDrugs(v *vmedis.Client) mcpserver.Tool {
 			Description: "Search the pharmacy's drugs (obat) by name or code, or find drugs that are out of stock or below their minimum stock. " +
 				"Returns each drug's stock per unit, minimum stock, units with their conversions and prices " +
 				"(priceOne: common customers, priceTwo: medical facilities, priceThree: prescriptions), and the total number of matches. " +
+				"notFoundCodes names the codes asked for that no drug has. " +
 				"Results are paged: ask for the next page while nextPage is set. " +
 				"A large page can come back shorter, with a smaller pageSize: keep using the page and pageSize the result reports. " +
 				"stockUnconvertible means a unit couldn't be converted, so whether the drug is below its minimum is unknown. " +
@@ -63,8 +65,10 @@ func searchDrugs(ctx context.Context, v *vmedis.Client, caller mcpserver.Caller,
 	if s := strings.TrimSpace(in.Query); s != "" {
 		q.Set("q", s)
 	}
+	var codes []string
 	for _, c := range in.Codes {
-		if c = strings.TrimSpace(c); c != "" {
+		if c = strings.TrimSpace(c); c != "" && !slices.Contains(codes, c) {
+			codes = append(codes, c)
 			q.Add("code", c)
 		}
 	}
@@ -73,11 +77,15 @@ func searchDrugs(ctx context.Context, v *vmedis.Client, caller mcpserver.Caller,
 	}
 
 	var resp searchDrugsResult
-	if _, err := v.Get(ctx, caller, "/v1/drugs", q, &resp); err != nil {
+	_, err := v.Get(ctx, caller, "/v1/drugs", q, &resp)
+	if err != nil {
 		return searchDrugsResult{}, err
 	}
 	if resp.Drugs == nil {
 		resp.Drugs = []vmedis.Drug{}
+	}
+	if resp.NotFoundCodes, err = notFound(ctx, v, caller, codes, resp.Drugs); err != nil {
+		return searchDrugsResult{}, err
 	}
 	resp.Note = "Only drugs Vmedis still lists (recently synced) are searched. Stock is as of the last sync from Vmedis."
 	var shortened bool
@@ -89,6 +97,26 @@ func searchDrugs(ctx context.Context, v *vmedis.Client, caller mcpserver.Caller,
 		resp.NextPage = resp.Page + 1
 	}
 	return resp, nil
+}
+
+// notFound returns the codes no listed drug has. A code missing from found
+// may only be on another page or left out by another filter, so those are
+// looked up by code alone.
+func notFound(ctx context.Context, v *vmedis.Client, caller mcpserver.Caller, codes []string, found []vmedis.Drug) ([]string, error) {
+	missing := func(codes []string, found []vmedis.Drug) []string {
+		return slices.DeleteFunc(slices.Clone(codes), func(c string) bool {
+			return slices.ContainsFunc(found, func(d vmedis.Drug) bool { return d.VmedisCode == c })
+		})
+	}
+	codes = missing(codes, found)
+	if len(codes) == 0 {
+		return nil, nil
+	}
+	var resp searchDrugsResult
+	if _, err := v.Get(ctx, caller, "/v1/drugs", url.Values{"code": codes, "page": {"1"}, "pageSize": {"200"}}, &resp); err != nil {
+		return nil, err
+	}
+	return missing(codes, resp.Drugs), nil
 }
 
 func ptr[T any](v T) *T { return &v }

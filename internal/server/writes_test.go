@@ -60,7 +60,7 @@ var writeCases = map[string][]map[string]any{
 	"update_rejected_drug":         {{"id": 41, "resolution": "ORDERED", "resolutionNotes": "dipesan"}},
 	"create_employee":              {{"name": "Karyawan Baru", "shiftFee": "100000"}},
 	"update_employee":              {{"id": 1, "isActive": false}, {"id": 1, "shiftFee": "120000"}},
-	"set_attendance":               {{"employeeId": 1, "date": "2026-12-01", "attendanceTypeId": 1}},
+	"set_attendance":               {{"employeeId": 1, "date": "2026-12-01", "attendanceTypeId": 1}, {"employeeId": 1, "date": "2026-12-02", "attendanceTypeId": 1, "overtimeHours": "1.5"}},
 	"create_attendance_type":       {{"name": "Cuti", "payableType": "benefit", "hasQuota": true}},
 	"set_attendance_quota":         {{"employeeId": 1, "attendanceTypeId": 1, "remainingQuota": 12, "enableQuota": true}},
 	"create_work_type":             {{"name": "Tes Contoh", "multiplier": "1.5", "outcomeUnit": "mg/dL"}},

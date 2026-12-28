@@ -63,14 +63,16 @@ type snapshot struct {
 }
 
 type journalLine struct {
-	Kind          string  `json:"kind"`
-	Description   string  `json:"description"`
-	CreditAccount string  `json:"creditAccount"`
-	DebitAccount  string  `json:"debitAccount"`
-	Amount        string  `json:"amount"`
-	Postable      bool    `json:"postable"`
-	Warning       *string `json:"warning,omitempty"`
-	Entry         *struct {
+	Kind string `json:"kind"`
+	// ComponentIndex names a debt line for post_salary_journal.
+	ComponentIndex *int    `json:"componentIndex,omitempty"`
+	Description    string  `json:"description"`
+	CreditAccount  string  `json:"creditAccount"`
+	DebitAccount   string  `json:"debitAccount"`
+	Amount         string  `json:"amount"`
+	Postable       bool    `json:"postable"`
+	Warning        *string `json:"warning,omitempty"`
+	Entry          *struct {
 		Status    string     `json:"status"`
 		VoucherNo *string    `json:"voucherNo,omitempty"`
 		Error     *string    `json:"error,omitempty"`

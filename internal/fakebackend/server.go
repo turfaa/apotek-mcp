@@ -71,7 +71,7 @@ type Server struct {
 	mu        sync.Mutex
 	requests  []Request
 	writes    bool
-	overrides map[string]string
+	overrides map[string]func(url.Values) string
 	// failures answer a write with a status and body that break the spec
 	// on purpose: a 5xx, or a 200 nobody can read.
 	failures map[string]failure
@@ -104,9 +104,15 @@ func (s *Server) AllowWrites() {
 // /api/v1/...") with body instead of its fixture. The body must still
 // follow the spec.
 func (s *Server) Set(backend, op, body string) {
+	s.SetFunc(backend, op, func(url.Values) string { return body })
+}
+
+// SetFunc is Set with a body made for each request's query, for operations
+// whose filters or paging matter to the test.
+func (s *Server) SetFunc(backend, op string, body func(query url.Values) string) {
 	s.mu.Lock()
 	if s.overrides == nil {
-		s.overrides = map[string]string{}
+		s.overrides = map[string]func(url.Values) string{}
 	}
 	s.overrides[backend+" "+op] = body
 	s.mu.Unlock()
@@ -166,9 +172,13 @@ func (s *Server) handler(spec *Spec, fixtures map[string]string) http.Handler {
 		s.mu.Lock()
 		s.requests = append(s.requests, Request{Backend: spec.Name, Operation: op.String(), Header: r.Header.Clone(), Query: r.URL.Query(), Body: body})
 		writes := s.writes
-		override, overridden := s.overrides[spec.Name+" "+op.String()]
+		overrideFunc, overridden := s.overrides[spec.Name+" "+op.String()]
 		fail, failing := s.failures[spec.Name+" "+op.String()]
 		s.mu.Unlock()
+		var override string
+		if overridden {
+			override = overrideFunc(r.URL.Query())
+		}
 
 		// The only non-GET request allowed: the role check, which isn't a
 		// tool and changes nothing.

@@ -245,7 +245,7 @@ func CreateSalaryTransferFile(t *approval.Tools, w *hris.Writer) mcpserver.Tool 
 
 type PostJournalInput struct {
 	SnapshotID           int64 `json:"snapshotId"`
-	DebtComponentIndexes []int `json:"debtComponentIndexes,omitempty" jsonschema:"Which debt components (by componentIndex in the snapshot's journal lines) to post too. Default none."`
+	DebtComponentIndexes []int `json:"debtComponentIndexes,omitempty" jsonschema:"Which debt lines to post too: the componentIndex of each, from get_salary_snapshots view detail. Default none."`
 }
 
 // PostSalaryJournal is post_salary_journal: needs approval.
@@ -265,13 +265,7 @@ func PostSalaryJournal(t *approval.Tools, w *hris.Writer) mcpserver.Tool {
 			if _, err := w.Get(ctx, caller, "/v1/salary/snapshots/"+id, nil, &s); err != nil {
 				return approval.Check{}, err
 			}
-			var j struct {
-				snapshotJournal
-				Lines []struct {
-					journalLine
-					ComponentIndex *int `json:"componentIndex"`
-				} `json:"lines"`
-			}
+			var j snapshotJournal
 			if _, err := w.Get(ctx, caller, "/v1/salary/snapshots/"+id+"/journal", nil, &j); err != nil {
 				return approval.Check{}, err
 			}

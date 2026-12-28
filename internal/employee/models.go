@@ -47,6 +47,19 @@ type attendance struct {
 	EmployeeName   string         `json:"employeeName,omitempty"`
 	Date           string         `json:"date"`
 	AttendanceType attendanceType `json:"attendanceType"`
+	OvertimeHours  string         `json:"overtimeHours"`
+}
+
+// attendanceRecord is an attendance as apotek-hris gives it.
+type attendanceRecord struct {
+	EmployeeID    int64          `json:"employeeID"`
+	Date          string         `json:"date"`
+	Type          attendanceType `json:"type"`
+	OvertimeHours string         `json:"overtimeHours"`
+}
+
+func (r attendanceRecord) row() attendance {
+	return attendance{EmployeeID: r.EmployeeID, Date: r.Date, AttendanceType: r.Type, OvertimeHours: r.OvertimeHours}
 }
 
 type quota struct {
@@ -122,7 +135,7 @@ type EDSalesInput struct {
 	EmployeeID int64  `json:"employeeId,omitempty" jsonschema:"For recorded: only this employee."`
 	mcpserver.PeriodInput
 	Query      string `json:"query,omitempty" jsonschema:"For candidates: part of the drug name or invoice number."`
-	Discounted *bool  `json:"discounted,omitempty" jsonschema:"For candidates: only discounted (true) or only full-price (false) lines."`
+	Discounted *bool  `json:"discounted,omitempty" jsonschema:"For candidates: true (the default) gives only discounted lines; false gives every line, discounted or not."`
 	mcpserver.PageInput
 }
 
@@ -181,7 +194,9 @@ type edSalesResult struct {
 }
 
 type edCandidate struct {
-	InvoiceNumber   string      `json:"invoiceNumber"`
+	InvoiceNumber string `json:"invoiceNumber"`
+	// IDInSale and InvoiceNumber name the line for record_ed_sales.
+	IDInSale        int         `json:"idInSale"`
 	SoldAt          time.Time   `json:"soldAt"`
 	DrugCode        string      `json:"drugCode"`
 	DrugName        string      `json:"drugName"`

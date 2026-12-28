@@ -19,6 +19,8 @@ type searchDrugsResult struct {
 	Total    int64         `json:"total"`
 	Page     int           `json:"page"`
 	PageSize int           `json:"pageSize"`
+	// NotFoundCodes are the codes asked for that no listed drug has.
+	NotFoundCodes []string `json:"notFoundCodes,omitempty"`
 	// NextPage is set when there are more drugs after this page.
 	NextPage int    `json:"nextPage,omitempty"`
 	Note     string `json:"note"`

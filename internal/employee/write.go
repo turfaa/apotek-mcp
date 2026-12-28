@@ -120,6 +120,7 @@ type SetAttendanceInput struct {
 	EmployeeID       int64  `json:"employeeId"`
 	Date             string `json:"date" jsonschema:"YYYY-MM-DD."`
 	AttendanceTypeID int64  `json:"attendanceTypeId" jsonschema:"From get_attendance view types."`
+	OvertimeHours    string `json:"overtimeHours,omitempty" jsonschema:"Overtime hours that day, decimal, e.g. 1.5. Replaces what was there: left out, it becomes 0."`
 	mcpserver.WriteInput
 }
 
@@ -134,12 +135,16 @@ func SetAttendance(w *hris.Writer) mcpserver.Tool {
 			if _, err := time.Parse(time.DateOnly, in.Date); err != nil || in.EmployeeID <= 0 || in.AttendanceTypeID <= 0 {
 				return nil, mcpserver.UserError{Message: "Give employeeId, date (YYYY-MM-DD) and attendanceTypeId."}
 			}
-			var a attendance
+			body := map[string]any{"typeID": in.AttendanceTypeID}
+			if in.OvertimeHours != "" {
+				body["overtimeHours"] = in.OvertimeHours
+			}
+			var a attendanceRecord
 			if _, err := w.Send(ctx, caller, http.MethodPut, "/v1/attendances/"+strconv.FormatInt(in.EmployeeID, 10)+"/"+in.Date, nil,
-				map[string]any{"attendanceTypeID": in.AttendanceTypeID}, nil, &a); err != nil {
+				body, nil, &a); err != nil {
 				return nil, err
 			}
-			return a, nil
+			return a.row(), nil
 		},
 	}.Tool()
 }
@@ -285,7 +290,7 @@ type EDLineInput struct {
 }
 
 type RecordEDSalesInput struct {
-	Lines []EDLineInput `json:"lines" jsonschema:"1 to 200 sale lines."`
+	Lines []EDLineInput `json:"lines" jsonschema:"1 to 100 sale lines."`
 	mcpserver.WriteInput
 }
 
@@ -305,8 +310,8 @@ func RecordEDSales(w *hris.Writer) mcpserver.Tool {
 		Title:       "Catat penjualan barang ED",
 		Description: "Record sale lines of drugs near expiry (ED) for the bonus, from get_ed_sales candidates.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in RecordEDSalesInput) (any, error) {
-			if len(in.Lines) == 0 || len(in.Lines) > 200 {
-				return nil, mcpserver.UserError{Message: "Give 1 to 200 lines."}
+			if len(in.Lines) == 0 || len(in.Lines) > 100 {
+				return nil, mcpserver.UserError{Message: "Give 1 to 100 lines."}
 			}
 			lines := make([]map[string]any, len(in.Lines))
 			for i, l := range in.Lines {

@@ -28,6 +28,13 @@ func GetSalary(h *hris.Client) mcpserver.Tool {
 				return nil, mcpserver.UserError{Message: "employeeId is required: find it with get_employees."}
 			}
 			emp := strconv.FormatInt(in.EmployeeID, 10)
+			names, err := employeeNames(ctx, h, caller)
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := names[in.EmployeeID]; !ok {
+				return nil, mcpserver.UserError{Message: "Employee " + emp + " not found: get_employees lists the IDs."}
+			}
 			r := salaryResult{Month: month, EmployeeID: in.EmployeeID,
 				Note: "Calculated now from current data; a saved snapshot (get_salary_snapshots) is what was paid."}
 			if _, err := h.Get(ctx, caller, "/v1/salary/"+month+"/"+emp, nil, &r.Salary); err != nil {
@@ -123,7 +130,7 @@ func GetSalarySnapshots(h *hris.Client, dashboardURL string) mcpserver.Tool {
 				if _, err := h.Get(ctx, caller, "/v1/salary/snapshots/bifast/preview", q, &p); err != nil {
 					return nil, err
 				}
-				return map[string]any{"view": "transfer_preview", "preview": p, "note": "A preview only: the transfer file is made in the dashboard."}, nil
+				return map[string]any{"view": "transfer_preview", "preview": p, "note": "A preview only. create_salary_transfer_file, if this connection has it, or the dashboard makes the transfer file."}, nil
 			default:
 				return nil, mcpserver.UserError{Message: `view must be "list", "detail" or "transfer_preview".`}
 			}

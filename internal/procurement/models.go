@@ -23,9 +23,19 @@ type recommendation struct {
 	Alternatives []string    `json:"alternatives"`
 }
 
+// recommendedDrug has no stocks: the recommendation's stock is the one it was
+// computed from.
+type recommendedDrug struct {
+	VmedisCode   string `json:"vmedisCode"`
+	Name         string `json:"name"`
+	Manufacturer string `json:"manufacturer,omitempty"`
+	MinimumStock string `json:"minimumStock,omitempty"`
+}
+
 type recommendationRow struct {
-	Drug vmedis.DrugBrief `json:"drug"`
-	// Stock is the current stock; Procurement is how much to order.
+	Drug recommendedDrug `json:"drug"`
+	// Stock is the current stock; Procurement is how much to order, and
+	// Alternatives the same order in other units.
 	Stock        string   `json:"stock"`
 	FromSupplier string   `json:"fromSupplier"`
 	Procurement  string   `json:"procurement"`
@@ -116,21 +126,21 @@ type PurchaseInvoicesInput struct {
 	InvoiceNumber string `json:"invoiceNumber,omitempty" jsonschema:"Open one invoice, with its lines and totals. The other filters are then ignored."`
 	mcpserver.PeriodInput
 	Query       string   `json:"query,omitempty" jsonschema:"Part of the invoice number, the supplier or a drug name; or an exact drug code."`
-	Supplier    []string `json:"supplier,omitempty" jsonschema:"Suppliers, as listed in filterOptions."`
-	PaymentType []string `json:"paymentType,omitempty" jsonschema:"Payment types (Jenis), as listed in filterOptions."`
-	Account     []string `json:"account,omitempty" jsonschema:"Accounts (Akun), as listed in filterOptions."`
-	Operator    []string `json:"operator,omitempty" jsonschema:"Who entered it (Petugas), as listed in filterOptions."`
+	Supplier    []string `json:"supplier,omitempty" jsonschema:"Suppliers: values from the result's filterOptions."`
+	PaymentType []string `json:"paymentType,omitempty" jsonschema:"Payment types (Jenis): values from the result's filterOptions."`
+	Account     []string `json:"account,omitempty" jsonschema:"Accounts (Akun): values from the result's filterOptions."`
+	Operator    []string `json:"operator,omitempty" jsonschema:"Who entered it (Petugas): values from the result's filterOptions."`
 	mcpserver.PageInput
 }
 
 type invoicesResult struct {
 	mcpserver.List[map[string]string]
-	Period        mcpserver.Period    `json:"period"`
-	Summary       []vmedis.Stat       `json:"summary"`
-	FilterOptions map[string][]string `json:"filterOptions,omitempty"`
-	LastUpdatedAt *time.Time          `json:"lastUpdatedAt,omitempty"`
-	Stale         bool                `json:"stale,omitempty"`
-	Note          string              `json:"note"`
+	Period        mcpserver.Period                 `json:"period"`
+	Summary       []vmedis.Stat                    `json:"summary"`
+	FilterOptions map[string][]vmedis.FilterOption `json:"filterOptions,omitempty"`
+	LastUpdatedAt *time.Time                       `json:"lastUpdatedAt,omitempty"`
+	Stale         bool                             `json:"stale,omitempty"`
+	Note          string                           `json:"note"`
 }
 
 type invoiceResult struct {

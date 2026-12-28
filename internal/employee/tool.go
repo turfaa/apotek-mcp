@@ -88,11 +88,11 @@ func GetAttendance(h *hris.Client) mcpserver.Tool {
 				if err != nil {
 					return nil, err
 				}
-				var rows []attendance
-				if _, err := h.Get(ctx, caller, "/v1/attendances", url.Values{"startDate": {period.From}, "endDate": {period.Until}}, &rows); err != nil {
+				all, err := attendances(ctx, h, caller, period)
+				if err != nil {
 					return nil, err
 				}
-				rows = slices.DeleteFunc(orEmpty(rows), func(a attendance) bool { return !byEmployee(a.EmployeeID) })
+				rows := slices.DeleteFunc(all, func(a attendance) bool { return !byEmployee(a.EmployeeID) })
 				for i := range rows {
 					rows[i].EmployeeName = names[rows[i].EmployeeID]
 				}
@@ -152,6 +152,36 @@ func GetAttendance(h *hris.Client) mcpserver.Tool {
 			}
 		},
 	}.Tool()
+}
+
+// attendances reads the period's attendances, oldest first. apotek-hris
+// gives them a month at a time.
+func attendances(ctx context.Context, h *hris.Client, caller mcpserver.Caller, period mcpserver.Period) ([]attendance, error) {
+	from, err := time.Parse(time.DateOnly, period.From)
+	if err != nil {
+		return nil, err
+	}
+	rows := []attendance{}
+	for m := from.AddDate(0, 0, 1-from.Day()); m.Format(time.DateOnly) <= period.Until; m = m.AddDate(0, 1, 0) {
+		var month struct {
+			DailyAttendances []struct {
+				Date        string             `json:"date"`
+				Attendances []attendanceRecord `json:"attendances"`
+			} `json:"dailyAttendances"`
+		}
+		if _, err := h.Get(ctx, caller, "/v1/attendances", url.Values{"month": {m.Format("2006-01")}}, &month); err != nil {
+			return nil, err
+		}
+		for _, day := range month.DailyAttendances {
+			if day.Date < period.From || day.Date > period.Until {
+				continue
+			}
+			for _, a := range day.Attendances {
+				rows = append(rows, a.row())
+			}
+		}
+	}
+	return rows, nil
 }
 
 // GetWorkLogs is get_work_logs.
@@ -222,7 +252,8 @@ func GetEDSales(h *hris.Client) mcpserver.Tool {
 		Title: "Penjualan ED",
 		Description: "ED sales: sales of drugs near their expiry date (ED) that earn the employee who made them a bonus. " +
 			"view recorded lists what was recorded for a salary month, per line and per employee. " +
-			"view candidates lists sale lines in a period (up to 92 days) that could be recorded, and whether they already are.",
+			"view candidates lists sale lines in a period (up to 31 days, default today) that could be recorded, most recent first, and whether " +
+			"they already are: only discounted lines, unless discounted is false. total counts all that match.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in EDSalesInput) (any, error) {
 			page, pageSize, err := in.PageInput.Resolve()
 			if err != nil {
@@ -266,11 +297,13 @@ func GetEDSales(h *hris.Client) mcpserver.Tool {
 				r.Note = r.List.Fit(mcpserver.ListBudget - 6_000)
 				return r, nil
 			case "candidates":
-				period, err := in.PeriodInput.Resolve(now, 1, 92)
+				// vmedis-proxy-api searches at most 31 days of sale lines.
+				period, err := in.PeriodInput.Resolve(now, 1, 31)
 				if err != nil {
 					return nil, err
 				}
-				q := url.Values{"from": {period.From}, "until": {period.Until}}
+				q := url.Values{"from": {period.From}, "until": {period.Until},
+					"limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa((page - 1) * pageSize)}}
 				if s := strings.TrimSpace(in.Query); s != "" {
 					q.Set("q", s)
 				}
@@ -279,12 +312,13 @@ func GetEDSales(h *hris.Client) mcpserver.Tool {
 				}
 				var resp struct {
 					Rate  string        `json:"rate"`
+					Total int           `json:"total"`
 					Lines []edCandidate `json:"lines"`
 				}
 				if _, err := h.Get(ctx, caller, "/v1/ed-sales/candidates", q, &resp); err != nil {
 					return nil, err
 				}
-				r := edCandidatesResult{View: "candidates", Rate: resp.Rate, List: mcpserver.PageOf(orEmpty(resp.Lines), page, pageSize), Period: period}
+				r := edCandidatesResult{View: "candidates", Rate: resp.Rate, List: mcpserver.BackendPage(resp.Lines, resp.Total, page, pageSize), Period: period}
 				if !caller.Payroll {
 					r.Rate = ""
 					for i := range r.Items {

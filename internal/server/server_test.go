@@ -984,7 +984,7 @@ var toolCases = map[string][]map[string]any{
 	"get_bank_accounts":           {{}},
 	"get_employees":               {{"includeInactive": true}},
 	"get_attendance": {
-		{}, {"view": "types"}, {"view": "quotas"}, {"view": "quotas", "employeeId": 1},
+		{}, {"from": "2026-11-30", "until": "2026-12-02"}, {"view": "types"}, {"view": "quotas"}, {"view": "quotas", "employeeId": 1},
 		{"view": "quota_changes"}, {"view": "quota_changes", "employeeId": 1},
 	},
 	"get_work_logs":        {{"employeeId": 1}, {"view": "types"}},

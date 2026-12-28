@@ -22,7 +22,8 @@ func GetReorderRecommendations(v *vmedis.Client) mcpserver.Tool {
 		Name:  "get_reorder_recommendations",
 		Title: "Rekomendasi pembelian",
 		Description: "The drugs to reorder, as the dashboard's Rekomendasi Pembelian shows them: current stock, how much to order " +
-			"(procurement), the supplier to order from and alternatives. Computed periodically, not live: computedAt says when.",
+			"(procurement), the supplier to order from, and alternatives: other quantities to order instead, in other units (not other suppliers). " +
+			"Computed periodically, not live: computedAt says when.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in RecommendationsInput) (any, error) {
 			page, pageSize, err := in.PageInput.Resolve()
 			if err != nil {
@@ -42,7 +43,10 @@ func GetReorderRecommendations(v *vmedis.Client) mcpserver.Tool {
 			}
 			rows := make([]recommendationRow, len(resp.Recommendations))
 			for i, r := range resp.Recommendations {
-				rows[i] = recommendationRow{Drug: r.Drug.Brief(), Stock: r.Stock, FromSupplier: r.FromSupplier, Procurement: r.Procurement, Alternatives: orEmpty(r.Alternatives)}
+				rows[i] = recommendationRow{
+					Drug:  recommendedDrug{VmedisCode: r.Drug.VmedisCode, Name: r.Drug.Name, Manufacturer: r.Drug.Manufacturer, MinimumStock: r.Drug.MinimumStock},
+					Stock: r.Stock, FromSupplier: r.FromSupplier, Procurement: r.Procurement, Alternatives: orEmpty(r.Alternatives),
+				}
 			}
 			r := recommendationsResult{List: mcpserver.BackendPage(rows, resp.Total, page, pageSize), ComputedAt: resp.ComputedAt, Note: "computedAt is when the list was last computed from Vmedis data."}
 			r.Note = addNote(r.Note, r.List.Fit(mcpserver.ListBudget))
@@ -328,10 +332,26 @@ var (
 		{Header: "Waktu Diselesaikan", Key: "resolvedAt"},
 	}
 	resolutions = []string{"UNRESOLVED", "ORDERED", "STOCKED", "SUBSTITUTED", "WILL_NOT_STOCK"}
+	// resolutionByStatus maps vmedis-proxy-api's labels to resolutions.
+	resolutionByStatus = map[string]string{
+		"Belum Diselesaikan": "UNRESOLVED",
+		"Sudah Dipesan":      "ORDERED",
+		"Sudah Distok":       "STOCKED",
+		"Diganti Obat Lain":  "SUBSTITUTED",
+		"Tidak Akan Distok":  "WILL_NOT_STOCK",
+	}
 )
 
 func purchaseOrderPDF(dashboardURL string, id int) string {
 	return dashboardURL + "/api/procurements/purchase-orders/" + strconv.Itoa(id) + "/pdf"
+}
+
+// addResolution adds the status as the resolutions filter takes it. A status
+// this server doesn't know is left as text only.
+func addResolution(row map[string]string) {
+	if r, ok := resolutionByStatus[row["status"]]; ok {
+		row["resolution"] = r
+	}
 }
 
 // FindRejectedDrugs is find_rejected_drugs.
@@ -353,6 +373,7 @@ func FindRejectedDrugs(v *vmedis.Client) mcpserver.Tool {
 					return nil, err
 				}
 				f["id"] = strconv.Itoa(in.ID)
+				addResolution(f)
 				return f, nil
 			}
 			page, pageSize, err := in.PageInput.Resolve()
@@ -401,6 +422,9 @@ func FindRejectedDrugs(v *vmedis.Client) mcpserver.Tool {
 			rows, err := t.Records(rejectedDrugColumns, "id", false)
 			if err != nil {
 				return nil, err
+			}
+			for _, row := range rows {
+				addResolution(row)
 			}
 			// The endpoint filters in the database but doesn't page.
 			r := rejectedDrugsResult{List: mcpserver.PageOf(rows, page, pageSize), Period: period}

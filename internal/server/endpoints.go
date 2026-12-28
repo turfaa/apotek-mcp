@@ -107,7 +107,7 @@ var Endpoints = map[string]string{
 	"hris GET /api/v1/ed-sales":                                                  "get_ed_sales, delete_record",
 	"hris GET /api/v1/ed-sales/candidates":                                       "get_ed_sales",
 	"hris GET /api/v1/ed-sales/vmedis-accounts":                                  "excluded: salesman and cashier names for recording ED sales (step 4)",
-	"hris GET /api/v1/employees":                                                 "get_employees, get_attendance, get_bank_accounts, get_salary_snapshots",
+	"hris GET /api/v1/employees":                                                 "get_employees, get_attendance, get_bank_accounts, get_salary, get_salary_snapshots",
 	"hris GET /api/v1/employees/{employeeID}":                                    "create_purchase_order, cancel_purchase_order, update_employee, set_bank_account, post_salary_journal, delete_record",
 	"hris GET /api/v1/salary/bank-accounts":                                      "get_bank_accounts, set_bank_account, create_salary_transfer_file",
 	"hris GET /api/v1/salary/bank-accounts/{employeeID}":                         "delete_record",

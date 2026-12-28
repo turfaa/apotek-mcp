@@ -231,18 +231,25 @@ func PatientOmission(patients bool, fields ...string) []mcpserver.Omission {
 	return []mcpserver.Omission{{Fields: fields, Reason: "Patient names are left out unless the call sets includePatientNames."}}
 }
 
-// FilterOptions are a v2 list's filters as id → values to pass back.
-func FilterOptions(fs []Filter) map[string][]string {
+// FilterOption is a value a list can be filtered by. Label says what it
+// means, when the value itself doesn't.
+type FilterOption struct {
+	Value string `json:"value"`
+	Label string `json:"label,omitempty"`
+}
+
+// FilterOptions are a v2 list's filters as id → the values it takes.
+func FilterOptions(fs []Filter) map[string][]FilterOption {
 	if len(fs) == 0 {
 		return nil
 	}
-	out := make(map[string][]string, len(fs))
+	out := make(map[string][]FilterOption, len(fs))
 	for _, f := range fs {
-		vals := make([]string, len(f.Options))
+		vals := make([]FilterOption, len(f.Options))
 		for i, o := range f.Options {
-			vals[i] = o.Value
-			if o.Label != "" && o.Label != o.Value {
-				vals[i] = o.Value + " (" + o.Label + ")"
+			vals[i].Value = o.Value
+			if o.Label != o.Value {
+				vals[i].Label = o.Label
 			}
 		}
 		out[f.ID] = vals
@@ -251,12 +258,15 @@ func FilterOptions(fs []Filter) map[string][]string {
 }
 
 // FilterOptionsSize is about how many characters the options take.
-func FilterOptionsSize(m map[string][]string) int {
+func FilterOptionsSize(m map[string][]FilterOption) int {
 	n := 0
 	for k, vs := range m {
 		n += len(k) + 4
 		for _, v := range vs {
-			n += len(v) + 3
+			n += len(v.Value) + len(`{"value":""},`)
+			if v.Label != "" {
+				n += len(v.Label) + len(`,"label":""`)
+			}
 		}
 	}
 	return n

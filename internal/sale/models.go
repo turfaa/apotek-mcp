@@ -56,23 +56,23 @@ type FindSalesInvoicesInput struct {
 	InvoiceNumber string `json:"invoiceNumber,omitempty" jsonschema:"Open one invoice, with its lines and totals. The other filters are then ignored."`
 	mcpserver.PeriodInput
 	Query               string   `json:"query,omitempty" jsonschema:"Part of the invoice number, patient or doctor name, or a drug name; or an exact drug code."`
-	Payment             []string `json:"payment,omitempty" jsonschema:"Payment types (Jenis), as listed in filterOptions."`
-	Shift               []string `json:"shift,omitempty" jsonschema:"Shift values, as listed in filterOptions."`
-	Cashier             []string `json:"cashier,omitempty" jsonschema:"Cashiers (Kasir), as listed in filterOptions."`
-	Salesman            []string `json:"salesman,omitempty" jsonschema:"Salesmen (Sales), as listed in filterOptions."`
+	Payment             []string `json:"payment,omitempty" jsonschema:"Payment types (Jenis): values from the result's filterOptions."`
+	Shift               []string `json:"shift,omitempty" jsonschema:"Shift values: values from the result's filterOptions."`
+	Cashier             []string `json:"cashier,omitempty" jsonschema:"Cashiers (Kasir): values from the result's filterOptions."`
+	Salesman            []string `json:"salesman,omitempty" jsonschema:"Salesmen (Sales): values from the result's filterOptions."`
 	IncludePatientNames bool     `json:"includePatientNames,omitempty" jsonschema:"Return patient names. Only when the question needs them."`
 	mcpserver.PageInput
 }
 
 type invoicesResult struct {
 	mcpserver.List[map[string]string]
-	Period        mcpserver.Period     `json:"period"`
-	Summary       []vmedis.Stat        `json:"summary"`
-	FilterOptions map[string][]string  `json:"filterOptions,omitempty"`
-	LastUpdatedAt *time.Time           `json:"lastUpdatedAt,omitempty"`
-	Stale         bool                 `json:"stale,omitempty"`
-	Omitted       []mcpserver.Omission `json:"omitted,omitempty"`
-	Note          string               `json:"note"`
+	Period        mcpserver.Period                 `json:"period"`
+	Summary       []vmedis.Stat                    `json:"summary"`
+	FilterOptions map[string][]vmedis.FilterOption `json:"filterOptions,omitempty"`
+	LastUpdatedAt *time.Time                       `json:"lastUpdatedAt,omitempty"`
+	Stale         bool                             `json:"stale,omitempty"`
+	Omitted       []mcpserver.Omission             `json:"omitted,omitempty"`
+	Note          string                           `json:"note"`
 }
 
 type invoiceResult struct {
