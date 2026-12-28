@@ -38,11 +38,16 @@ const (
 	staffEmail   = "staff@example.com"
 	claudeCode   = "https://claude.ai/oauth/claude-code-client-metadata"
 	chatGPT      = "https://chatgpt.com/oauth/client.json"
+	claudeWeb    = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+	claudeWebCB  = "https://claude.ai/api/mcp/auth_callback"
 	claudeCodeCB = "http://localhost:5555/callback"
 	chatGPTCB    = "https://chatgpt.com/connector_platform_oauth_redirect"
 )
 
 var documents = map[string]string{
+	// Claude's real document (fetched 2026-12-28): it lists jwt-bearer, which
+	// isn't enabled here and must be dropped, not fail the client.
+	claudeWeb:  `{"client_id":"` + claudeWeb + `","client_name":"Claude","client_uri":"https://claude.ai","redirect_uris":["` + claudeWebCB + `"],"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"],"response_types":["code"],"token_endpoint_auth_method":"none"}`,
 	claudeCode: `{"client_id":"` + claudeCode + `","client_name":"Claude Code","redirect_uris":["http://localhost/callback","http://127.0.0.1/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","application_type":"native"}`,
 	chatGPT:    `{"client_id":"` + chatGPT + `","client_name":"ChatGPT","redirect_uris":["` + chatGPTCB + `","https://evil.example/cb"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"private_key_jwt","token_endpoint_auth_methods_supported":["none","private_key_jwt"],"jwks_uri":"https://chatgpt.com/oauth/jwks.json"}`,
 	// A document on an allowed host whose only return address isn't allowed.
@@ -746,6 +751,28 @@ func TestRefusals(t *testing.T) {
 		}
 		if status, tok := e.exchange(chatGPT, chatGPTCB, cb.Query().Get("code"), p); status != http.StatusOK {
 			t.Fatalf("ChatGPT token: %d %v", status, tok)
+		}
+	})
+
+	t.Run("Claude, with a grant type that isn't offered", func(t *testing.T) {
+		p := newPKCE()
+		id := e.requestID(e.authorize(authorizeOpts{clientID: claudeWeb, redirectURI: claudeWebCB, pkce: p}))
+		cb := e.approve(id, "read")
+		if status, tok := e.exchange(claudeWeb, claudeWebCB, cb.Query().Get("code"), p); status != http.StatusOK {
+			t.Fatalf("Claude token: %d %v", status, tok)
+		}
+		// The dropped grant can't be used.
+		r, err := noRedirects.PostForm(e.public.URL+"/token", url.Values{
+			"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"},
+			"client_id":  {claudeWeb},
+			"assertion":  {"x.y.z"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode == http.StatusOK {
+			t.Fatal("jwt-bearer grant was accepted")
 		}
 	})
 

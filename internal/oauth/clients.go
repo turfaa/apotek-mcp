@@ -1,9 +1,12 @@
 package oauth
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -80,10 +83,51 @@ func documentClient(base http.RoundTripper) *http.Client {
 				return nil, err
 			}
 			resp.Body = http.MaxBytesReader(nil, resp.Body, maxDocumentBytes)
-			return resp, nil
+			if resp.StatusCode != http.StatusOK {
+				return resp, nil
+			}
+			return withSupportedGrants(resp)
 		}),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// supportedGrants are the grant types a client can use here. handleClient
+// keeps only these too.
+var supportedGrants = []string{string(goidc.GrantAuthorizationCode), string(goidc.GrantRefreshToken)}
+
+// withSupportedGrants drops the grant types this server doesn't offer from a
+// client metadata document. The library refuses a whole document that lists
+// one, and Claude's lists jwt-bearer, which is deliberately not enabled. The
+// rest of the document is passed on unchanged.
+func withSupportedGrants(resp *http.Response) (*http.Response, error) {
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, fmt.Errorf("read client metadata document: %w", err)
+	}
+	var doc map[string]json.RawMessage
+	var grants []string
+	if json.Unmarshal(body, &doc) == nil && json.Unmarshal(doc["grant_types"], &grants) == nil && grants != nil {
+		kept := []string{}
+		for _, g := range grants {
+			if slices.Contains(supportedGrants, g) && !slices.Contains(kept, g) {
+				kept = append(kept, g)
+			}
+		}
+		if doc["grant_types"], err = json.Marshal(kept); err != nil {
+			return nil, err
+		}
+		if body, err = json.Marshal(doc); err != nil {
+			return nil, err
+		}
+	}
+	// A document that isn't a JSON object is passed on as it is, for the
+	// library to refuse.
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header.Del("Content-Length")
+	return resp, nil
 }
 
 // publicTransport dials only public addresses, so even a poisoned DNS
