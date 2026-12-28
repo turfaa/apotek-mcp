@@ -143,7 +143,11 @@ func TestToolCallRefusals(t *testing.T) {
 func TestRefusalMessages(t *testing.T) {
 	read := connection.Access{Scopes: []string{connection.ScopeRead}}
 	payroll := connection.Access{Scopes: []string{connection.ScopeRead, connection.ScopePayroll}}
-	write := Tool{Name: "create_x", Scope: connection.ScopeWrite}
+	write := Tool{Name: "create_x", Scope: connection.ScopeWrite, Write: true}
+	risky := Tool{Name: "delete_record", Scope: connection.ScopeWrite, Write: true, Approval: true}
+	readWrite := connection.Access{Scopes: []string{connection.ScopeRead, connection.ScopeWrite}}
+	writesOn := New(resource, nil, nil, nil, nil).WithWrites(true, false, nil)
+	allOn := New(resource, nil, nil, nil, nil).WithWrites(true, true, nil)
 	salary := Tool{Name: "get_salary", Scope: connection.ScopeRead, Payroll: true}
 	plain := Tool{Name: "search_drugs", Scope: connection.ScopeRead}
 
@@ -156,6 +160,12 @@ func TestRefusalMessages(t *testing.T) {
 		want string
 	}{
 		{on, read, write, "Baca dan ubah"},
+		// Writes need their switch, and actions needing approval theirs.
+		{on, readWrite, write, "can't make changes yet"},
+		{writesOn, readWrite, write, ""},
+		{writesOn, readWrite, risky, "need approval"},
+		{allOn, readWrite, risky, ""},
+		{allOn, read, risky, "Baca dan ubah"},
 		{on, read, salary, "Sertakan gaji, jurnal, dan rekening bank"},
 		{off, payroll, salary, "switched off"},
 		{on, payroll, salary, ""},

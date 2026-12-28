@@ -5,22 +5,27 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/turfaa/apotek-mcp/internal/approval"
 	"github.com/turfaa/apotek-mcp/internal/config"
 	"github.com/turfaa/apotek-mcp/internal/fakebackend"
 )
 
 // Every backend operation is either used by a tool or excluded with a
 // reason (NFR-5), every tool named exists, every tool uses something, and
-// only GETs are used by tools.
+// only write tools use anything but GET.
 func TestEndpointCoverage(t *testing.T) {
 	sp, err := fakebackend.Specs()
 	if err != nil {
 		t.Fatal(err)
 	}
 	tools := map[string]bool{}
-	for _, tool := range Tools(config.Config{}) {
+	writes := map[string]bool{}
+	for _, tool := range Tools(config.Config{}, approval.NewTools(nil, "")) {
 		tools[tool.Name] = false
+		writes[tool.Name] = tool.Write
 	}
+	// Reads apotek-mcp's own database.
+	tools["get_approval_status"] = true
 	inSpec := map[string]bool{}
 	for backend, spec := range sp {
 		for _, op := range spec.Operations() {
@@ -37,11 +42,11 @@ func TestEndpointCoverage(t *testing.T) {
 				}
 				continue
 			}
-			if op.Method != "GET" {
-				t.Errorf("%s: read tools may only GET, but %q uses it", key, use)
-			}
 			for _, name := range strings.Split(use, ",") {
 				name = strings.TrimSpace(name)
+				if op.Method != "GET" && !writes[name] {
+					t.Errorf("%s: read tools may only GET, but %s uses it", key, name)
+				}
 				if _, ok := tools[name]; !ok {
 					t.Errorf("%s: no tool %q", key, name)
 				}

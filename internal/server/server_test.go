@@ -21,6 +21,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/turfaa/apotek-mcp/internal/approval"
 	"github.com/turfaa/apotek-mcp/internal/auth"
 	"github.com/turfaa/apotek-mcp/internal/config"
 	"github.com/turfaa/apotek-mcp/internal/database"
@@ -67,6 +70,7 @@ type env struct {
 	mu      sync.Mutex
 	roles   map[string]string
 	fetched atomic.Int32
+	pool    *pgxpool.Pool
 }
 
 func setup(t *testing.T) *env {
@@ -95,6 +99,7 @@ func setupWith(t *testing.T, configure func(*config.Config)) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	e.pool = pool
 
 	e.fake = fakebackend.New(t, func(email string) string {
 		e.mu.Lock()
@@ -990,6 +995,21 @@ var toolCases = map[string][]map[string]any{
 	"get_journal":          {{"id": 501}},
 	"get_sync_status":      {{}},
 	"get_vmedis_tokens":    {{}},
+	// No such approval: answered with an error, checked in TestApprovals.
+	"get_approval_status":        {{"id": "none"}},
+	"get_purchase_order_options": {{}},
+}
+
+// failingCases are toolCases expected to answer with an error.
+var failingCases = []string{"get_approval_status"}
+
+// writeTools are the tools that change data, by name.
+func writeTools() map[string]bool {
+	out := map[string]bool{}
+	for _, t := range server.Tools(config.Config{}, approval.NewTools(nil, "")) {
+		out[t.Name] = t.Write
+	}
+	return out
 }
 
 var payrollTools = []string{"get_bank_accounts", "get_salary", "get_salary_snapshots", "search_journals", "get_journal"}
@@ -1081,9 +1101,8 @@ func TestPayrollNeverLeaks(t *testing.T) {
 						continue
 					}
 					text, isErr := toolText(t, r)
-					switch {
-					case isErr:
-						t.Errorf("%s %v failed: %s", name, args, text)
+					if isErr != slices.Contains(failingCases, name) {
+						t.Errorf("%s %v: error %v: %s", name, args, isErr, text)
 					}
 					if strings.Contains(text, fakebackend.PlantedPayroll) {
 						if !sc.wantPayroll {
@@ -1134,7 +1153,11 @@ func TestPayrollNeverLeaks(t *testing.T) {
 			for _, r := range e.fake.Requests() {
 				called[r.Backend+" "+r.Operation] = true
 			}
+			writes := writeTools()
 			for tool, eps := range server.ToolEndpoints() {
+				if writes[tool] {
+					continue // TestWriteTools
+				}
 				for _, ep := range eps {
 					if !called[ep] {
 						t.Errorf("%s: %s was never called", tool, ep)

@@ -22,3 +22,11 @@ payroll_tools: false
 # amounts). false lets every read connection search journals, and so see
 # posted salaries, but only while payroll_tools is on.
 journals_need_payroll: true
+
+# Ordinary write tools (step 4), for connections with apotek.write. Off:
+# no connection sees them.
+write_tools: false
+# High-risk tools that wait for an admin's approval in the dashboard: bank
+# files, bank accounts, journal posts, purchase order cancellations and
+# deletions (step 5).
+approval_tools: false

@@ -53,6 +53,12 @@ type Config struct {
 	// On by default. Off, every read connection can search journals, but
 	// still only while PayrollTools is on.
 	JournalsNeedPayroll bool `mapstructure:"journals_need_payroll"`
+	// WriteTools switches on the ordinary write tools (step 4). Off, no
+	// connection sees them, whatever its scopes: the rollback for writes.
+	WriteTools bool `mapstructure:"write_tools"`
+	// ApprovalTools switches on the high-risk tools that wait for an
+	// admin's approval in the dashboard (step 5).
+	ApprovalTools bool `mapstructure:"approval_tools"`
 }
 
 // MCPURL is the MCP endpoint, which is also the OAuth resource identifier.
@@ -66,6 +72,8 @@ func Load(files []string) (Config, error) {
 	v.SetDefault("hris_proxy_url", "http://backend-server.apotek-hris/api")
 	v.SetDefault("payroll_tools", false)
 	v.SetDefault("journals_need_payroll", true)
+	v.SetDefault("write_tools", false)
+	v.SetDefault("approval_tools", false)
 
 	v.SetEnvPrefix("APOTEK_MCP")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))

@@ -1,5 +1,5 @@
 // Package vmedis is the client of vmedis-proxy-api that tools read pharmacy
-// data with: GET only.
+// data with (Client, GET only), and changes it with (Writer).
 package vmedis
 
 import (
@@ -15,4 +15,13 @@ type Client struct{ *mcpserver.Backend }
 // live Vmedis reads (NFR-1: 30 seconds or fail clearly).
 func NewClient(baseURL string) *Client {
 	return &Client{mcpserver.NewBackend("inventory service (vmedis-proxy-api)", baseURL, "vmedis.Client.Get", 30*time.Second)}
+}
+
+// Writer changes data in vmedis-proxy-api. Only write tools and approved
+// actions get one.
+type Writer struct{ *mcpserver.Writer }
+
+// NewWriter: a longer timeout, because a change waits for Vmedis.
+func NewWriter(baseURL string) *Writer {
+	return &Writer{mcpserver.NewWriter("inventory service (vmedis-proxy-api)", baseURL, "vmedis.Writer.Send", 60*time.Second)}
 }

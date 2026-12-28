@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/turfaa/apotek-mcp/internal/activity"
+	"github.com/turfaa/apotek-mcp/internal/approval"
 	"github.com/turfaa/apotek-mcp/internal/auth"
 	"github.com/turfaa/apotek-mcp/internal/config"
 	"github.com/turfaa/apotek-mcp/internal/connection"
@@ -34,10 +35,13 @@ import (
 )
 
 // Tools are every tool the server offers. A connection sees only those its
-// scopes allow.
-func Tools(cfg config.Config) []mcpserver.Tool {
+// scopes and the configuration allow. High-risk tools register their
+// actions in approvals.
+func Tools(cfg config.Config, approvals *approval.Tools) []mcpserver.Tool {
 	v := vmedis.NewClient(cfg.VmedisProxyURL)
 	h := hris.NewClient(cfg.HRISProxyURL)
+	vw := vmedis.NewWriter(cfg.VmedisProxyURL)
+	hw := hris.NewWriter(cfg.HRISProxyURL)
 	return []mcpserver.Tool{
 		// Stock and prices.
 		drug.SearchDrugs(v),
@@ -73,6 +77,36 @@ func Tools(cfg config.Config) []mcpserver.Tool {
 		// System.
 		system.GetSyncStatus(v),
 		system.GetVmedisTokens(v),
+		approval.StatusTool(approvals.Store),
+
+		// Ordinary writes (step 4, config write_tools).
+		procurement.GetPurchaseOrderOptions(v),
+		procurement.CreatePurchaseOrder(vw, h, cfg.DashboardURL),
+		procurement.RefreshPurchaseOrderItems(vw),
+		procurement.RecordRejectedDrug(vw),
+		procurement.UpdateRejectedDrug(vw),
+		employee.CreateEmployee(hw),
+		employee.UpdateEmployee(hw),
+		employee.SetAttendance(hw),
+		employee.CreateAttendanceType(hw),
+		employee.SetAttendanceQuota(hw),
+		employee.CreateWorkType(hw),
+		employee.CreateWorkLog(hw),
+		employee.RecordEDSales(hw),
+		employee.ChangeEDSaleRecipient(hw),
+		salary.AddSalaryComponent(hw),
+		salary.AddSalaryExtraInfo(hw),
+		salary.CreateSalarySnapshot(hw, cfg.DashboardURL),
+		system.RunSync(vw),
+		system.RefreshVmedisTokens(vw),
+
+		// High-risk actions, after approval (step 5, config approval_tools).
+		procurement.CancelPurchaseOrder(approvals, vw, h),
+		debt.CreateDebtPaymentFile(approvals, vw),
+		debt.SetBankAccount(approvals, vw, hw),
+		salary.CreateSalaryTransferFile(approvals, hw),
+		salary.PostSalaryJournal(approvals, hw),
+		system.DeleteRecord(approvals, vw, hw),
 	}
 }
 
@@ -99,7 +133,20 @@ func New(cfg config.Config, pool *pgxpool.Pool, rc auth.Checker, transport http.
 		return Handlers{}, err
 	}
 
-	mcp := mcpserver.New(cfg.MCPURL(), conns, activity.NewDatabase(pool), rc, Tools(cfg)).WithPayroll(cfg.PayrollTools)
+	act := activity.NewDatabase(pool)
+	approvalsDB := approval.NewDatabase(pool)
+	approvals := approval.NewTools(approvalsDB, cfg.DashboardURL)
+	mcp := mcpserver.New(cfg.MCPURL(), conns, act, rc, Tools(cfg, approvals)).
+		WithPayroll(cfg.PayrollTools).
+		WithWrites(cfg.WriteTools, cfg.ApprovalTools, act)
+	// Switched off, nothing can be approved either.
+	actions := approvals.Actions
+	if !cfg.ApprovalTools {
+		actions = approval.Actions{}
+	}
+	if !cfg.PayrollTools {
+		actions = actions.WithoutPayroll()
+	}
 
 	health := healthHandler(pool)
 
@@ -119,7 +166,12 @@ func New(cfg config.Config, pool *pgxpool.Pool, rc auth.Checker, transport http.
 	public.HandleFunc("/", http.NotFound)
 
 	internal := http.NewServeMux()
-	internal.Handle("/internal/v1/", connection.NewHandler(auth.NewGuard(cfg.InternalSecret, rc), cfg.PublicURL, cfg.MCPURL(), conns, as).Routes())
+	guard := auth.NewGuard(cfg.InternalSecret, rc)
+	approvalRoutes := approval.NewHandler(guard, approvalsDB, actions, act).Routes()
+	internal.Handle("/internal/v1/approvals", approvalRoutes)
+	internal.Handle("/internal/v1/approvals/", approvalRoutes)
+	internal.Handle("/internal/v1/activity", activity.NewHandler(guard, act).Routes())
+	internal.Handle("/internal/v1/", connection.NewHandler(guard, cfg.PublicURL, cfg.MCPURL(), conns, as).Routes())
 	internal.Handle("GET /health", health)
 	internal.HandleFunc("/", http.NotFound)
 
@@ -175,7 +227,7 @@ func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, h Handlers)
 	internal := &http.Server{Addr: cfg.InternalAddr, Handler: h.Internal, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	purgers := []interface{ Purge(context.Context) error }{
-		activity.NewDatabase(pool), connection.NewDatabase(pool), oauth.NewDatabase(pool),
+		activity.NewDatabase(pool), connection.NewDatabase(pool), oauth.NewDatabase(pool), approval.NewDatabase(pool),
 	}
 
 	g, ctx := errgroup.WithContext(ctx)

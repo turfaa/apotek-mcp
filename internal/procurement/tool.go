@@ -54,9 +54,7 @@ func GetReorderRecommendations(v *vmedis.Client) mcpserver.Tool {
 // FindPurchaseOrders is find_purchase_orders. dashboardURL makes the PDF
 // links.
 func FindPurchaseOrders(v *vmedis.Client, dashboardURL string) mcpserver.Tool {
-	pdfURL := func(id int) string {
-		return dashboardURL + "/api/procurements/purchase-orders/" + strconv.Itoa(id) + "/pdf"
-	}
+	pdfURL := func(id int) string { return purchaseOrderPDF(dashboardURL, id) }
 	return mcpserver.ReadTool[PurchaseOrdersInput]{
 		Name:  "find_purchase_orders",
 		Title: "Surat pesanan",
@@ -319,7 +317,8 @@ var (
 		{Header: "Catatan", Key: "notes"},
 		{Header: "Waktu Dicatat", Key: "recordedAt"},
 	}
-	rejectedDrugFields = vmedis.Columns{
+	// RejectedDrugFields are one rejected drug's labels.
+	RejectedDrugFields = vmedis.Columns{
 		{Header: "Nama Obat", Key: "drugName"},
 		{Header: "Status", Key: "status"},
 		{Header: "Catatan", Key: "notes"},
@@ -330,6 +329,10 @@ var (
 	}
 	resolutions = []string{"UNRESOLVED", "ORDERED", "STOCKED", "SUBSTITUTED", "WILL_NOT_STOCK"}
 )
+
+func purchaseOrderPDF(dashboardURL string, id int) string {
+	return dashboardURL + "/api/procurements/purchase-orders/" + strconv.Itoa(id) + "/pdf"
+}
 
 // FindRejectedDrugs is find_rejected_drugs.
 func FindRejectedDrugs(v *vmedis.Client) mcpserver.Tool {
@@ -345,7 +348,7 @@ func FindRejectedDrugs(v *vmedis.Client) mcpserver.Tool {
 				if _, err := v.Get(ctx, caller, "/v2/rejected-drugs/"+strconv.Itoa(in.ID), nil, &t); err != nil {
 					return nil, err
 				}
-				f, err := t.Fields(rejectedDrugFields, false)
+				f, err := t.Fields(RejectedDrugFields, false)
 				if err != nil {
 					return nil, err
 				}

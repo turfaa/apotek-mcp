@@ -3,8 +3,10 @@
 package activity
 
 import (
+	"bytes"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -38,11 +40,24 @@ const (
 // OBT2208220005, are codes, not account numbers, and stay readable.
 var longDigits = regexp.MustCompile(`\b\d{8,}\b`)
 
+// hiddenInputs are input fields never kept in the log: patients' names,
+// and account numbers, of any length, but their last 4 digits.
+var hiddenInputs = map[string]bool{"patientName": true, "accountNumber": true}
+
 // MaskInputs masks every standalone run of 8 or more digits but its last 4,
-// e.g. an account number 1234567890 becomes ******7890.
+// e.g. an account number 1234567890 becomes ******7890, and hides
+// hiddenInputs at any depth.
 func MaskInputs(inputs json.RawMessage) json.RawMessage {
 	if len(inputs) == 0 {
 		return json.RawMessage(`{}`)
+	}
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(inputs))
+	dec.UseNumber()
+	if dec.Decode(&v) == nil {
+		if b, err := json.Marshal(hide(v)); err == nil {
+			inputs = b
+		}
 	}
 	return longDigits.ReplaceAllFunc(inputs, func(b []byte) []byte {
 		out := make([]byte, len(b))
@@ -55,4 +70,27 @@ func MaskInputs(inputs json.RawMessage) json.RawMessage {
 		}
 		return out
 	})
+}
+
+func hide(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			switch {
+			case k == "patientName":
+				t[k] = "(hidden)"
+			case hiddenInputs[k]:
+				if s, ok := val.(string); ok && len(s) > 4 {
+					t[k] = strings.Repeat("*", len(s)-4) + s[len(s)-4:]
+				}
+			default:
+				t[k] = hide(val)
+			}
+		}
+	case []any:
+		for i := range t {
+			t[i] = hide(t[i])
+		}
+	}
+	return v
 }

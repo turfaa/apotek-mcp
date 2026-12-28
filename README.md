@@ -56,7 +56,7 @@ Only these return addresses are kept from a document
 | Scope | Grants |
 |---|---|
 | `apotek.read` | Read tools |
-| `apotek.write` | Write tools (none yet) |
+| `apotek.write` | Write tools, and requests for actions that need approval |
 | `apotek.payroll` | Salary, bonus, financial journal and bank account data, with either access level. Granted only if the client asked for it, and only when the admin ticks "Sertakan gaji, jurnal, dan rekening bank" |
 | `offline_access` | A refresh token |
 
@@ -84,6 +84,34 @@ work logs, and bonus amounts and rates in ED sales. Patient names are left
 out unless a call sets `includePatientNames`. Vmedis session tokens and bank
 files are never returned. PDFs are dashboard links.
 
+Write tools need `write_tools: true`, and the actions that need approval
+`approval_tools: true` as well. Both are off by default: a read and write
+connection sees none of them until they are switched on. Salary writes,
+bank accounts and `shiftFee` also need `apotek.payroll`.
+
+| Area | Write tools |
+|---|---|
+| Purchasing | `get_purchase_order_options` (read), `create_purchase_order`, `refresh_purchase_order_items` (live), `record_rejected_drug`, `update_rejected_drug` |
+| Employees | `create_employee` (payroll), `update_employee`, `set_attendance`, `create_attendance_type`, `set_attendance_quota`, `create_work_type`, `create_work_log`, `record_ed_sales`, `change_ed_sale_recipient` |
+| Salary (payroll) | `add_salary_component`, `add_salary_extra_info`, `create_salary_snapshot` |
+| System | `run_sync` (live), `refresh_vmedis_tokens` (live) |
+
+The same write repeated on the same connection within 2 minutes returns the
+first result instead of running again, unless the call sets
+`allowDuplicate` (FR-8). A write the backend didn't confirm (a timeout or a
+5xx) is reported as possibly made, and is not retried.
+
+Actions that need approval: `cancel_purchase_order`,
+`create_debt_payment_file`, `set_bank_account` (payroll),
+`create_salary_transfer_file` (payroll), `post_salary_journal` (payroll) and
+`delete_record`. They change nothing: they store the request, with details
+the server fetched, and return a dashboard link. Only the admin who asked
+can approve it, once, within 15 minutes, while the connection lasts. On
+approval the server fetches the details again and refuses if they changed,
+then runs the stored request, using the approval ID as the idempotency key
+where the backend takes one. A bank file goes to the admin's browser only.
+No tool approves; `get_approval_status` reports the outcome.
+
 `internal/server/endpoints.go` lists every backend endpoint with the tools
 that use it, or why none does; a test fails when a backend adds one.
 
@@ -110,6 +138,11 @@ The dashboard proxies `/api/assistant/*` to `/internal/v1/*`. It sets
 | `GET /internal/v1/connections` | Active connections, plus those ended in the last 30 days |
 | `DELETE /internal/v1/connections/{id}` | End a connection |
 | `GET /internal/v1/server` | The MCP address to add |
+| `GET /internal/v1/approvals` | Pending approvals, plus those of the last 30 days |
+| `GET /internal/v1/approvals/{id}` | One approval, with its details fetched again (`changed`, `canDecide`) |
+| `POST /internal/v1/approvals/{id}/approve` | Run it. Returns `{"approval","file"?}`; a file is only ever here |
+| `POST /internal/v1/approvals/{id}/reject` | Refuse it |
+| `GET /internal/v1/activity?limit=` | Recent tool calls and decisions |
 
 ## Running
 

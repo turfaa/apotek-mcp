@@ -102,16 +102,18 @@ type transferPreview struct {
 		EmployeeName string `json:"employeeName"`
 		Count        int    `json:"count"`
 	} `json:"duplicates"`
-	Rows []struct {
-		EmployeeID    int64   `json:"employeeID"`
-		SnapshotID    int64   `json:"snapshotID"`
-		EmployeeName  string  `json:"employeeName"`
-		Amount        string  `json:"amount"`
-		BankBIC       string  `json:"bankBIC"`
-		BankName      string  `json:"bankName"`
-		AccountNumber string  `json:"accountNumber"`
-		AccountName   string  `json:"accountName"`
-		Eligible      bool    `json:"eligible"`
-		Reason        *string `json:"reason"`
-	} `json:"rows"`
+	Rows []transferRow `json:"rows"`
+}
+
+type transferRow struct {
+	EmployeeID    int64   `json:"employeeID"`
+	SnapshotID    int64   `json:"snapshotID"`
+	EmployeeName  string  `json:"employeeName"`
+	Amount        string  `json:"amount"`
+	BankBIC       string  `json:"bankBIC"`
+	BankName      string  `json:"bankName"`
+	AccountNumber string  `json:"accountNumber"`
+	AccountName   string  `json:"accountName"`
+	Eligible      bool    `json:"eligible"`
+	Reason        *string `json:"reason"`
 }

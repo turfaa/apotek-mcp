@@ -109,3 +109,22 @@ func TestCheckerCatchesMistakes(t *testing.T) {
 		t.Error("missing required X-Email: not caught")
 	}
 }
+
+// Generated answers must pass the same checks as fixtures.
+func TestExamplesFollowSpecs(t *testing.T) {
+	specs, err := Specs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range specs {
+		for _, op := range spec.Operations() {
+			status, media, body := spec.Success(op)
+			if media != "application/json" {
+				continue
+			}
+			for _, e := range spec.CheckResponse(op, status, body) {
+				t.Errorf("%s: %s", spec.Name, e)
+			}
+		}
+	}
+}

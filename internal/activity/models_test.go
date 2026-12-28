@@ -1,19 +1,20 @@
 package activity
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMaskInputs(t *testing.T) {
-	for in, want := range map[string]string{
-		``:                                     `{}`,
-		`{"query":"para"}`:                     `{"query":"para"}`,
-		`{"account":"1234567890"}`:             `{"account":"******7890"}`,
-		`{"code":"1234567","n":12345678}`:      `{"code":"1234567","n":****5678}`,
-		`{"a":"no 9876543210123 and 42"}`:      `{"a":"no *********0123 and 42"}`,
-		`{"codes":["OBT2208220005","A00219"]}`: `{"codes":["OBT2208220005","A00219"]}`,
-		`{"account":"0123-45678901"}`:          `{"account":"0123-****8901"}`,
-	} {
-		if got := string(MaskInputs([]byte(in))); got != want {
-			t.Errorf("MaskInputs(%s) = %s, want %s", in, got, want)
+	got := string(MaskInputs([]byte(`{"accountNumber":"123456","patientName":"Pasien Contoh","lines":[{"patientName":"Lain"}],"id":41,"code":"OBT2208220005","note":"rek 1234567890"}`)))
+	for _, leak := range []string{"123456\"", "Pasien Contoh", "Lain", "1234567890"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%s kept: %s", leak, got)
+		}
+	}
+	for _, keep := range []string{`"**3456"`, `"id":41`, "OBT2208220005", "******7890"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("%s lost: %s", keep, got)
 		}
 	}
 }

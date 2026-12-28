@@ -5,7 +5,9 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,10 +61,35 @@ type Server struct {
 	// Off, payroll tools aren't offered and other tools leave those fields
 	// out, whatever the connection's scopes.
 	payroll bool
+	// writeTools and approvalTools switch the ordinary write tools and the
+	// tools that need approval on (config write_tools, approval_tools).
+	writeTools    bool
+	approvalTools bool
+	writes        Writes
+}
+
+// Writes remembers recent writes, so a repeated one runs once (FR-8).
+type Writes interface {
+	// BeginWrite claims a write. When the same connection made the same
+	// call to the same tool in the last 2 minutes, it returns that call
+	// instead: its result, or Running while it hasn't finished. Never
+	// another connection's: it may have other scopes.
+	BeginWrite(ctx context.Context, connectionID, tool string, inputHash []byte, now time.Time) (activity.WriteClaim, error)
+	// FinishWrite stores a claimed write's result.
+	FinishWrite(ctx context.Context, id int64, result json.RawMessage, now time.Time) error
+	// AbandonWrite forgets a claimed write that failed, so it can be retried.
+	AbandonWrite(ctx context.Context, id int64) error
 }
 
 func New(resource string, conns Connections, act Activity, rc auth.Checker, tools []Tool) *Server {
 	return &Server{resource: resource, conns: conns, activity: act, roles: rc, tools: tools, now: time.Now}
+}
+
+// WithWrites switches the write tools and the tools that need approval on
+// or off. Writes are needed when either is on.
+func (s *Server) WithWrites(writeTools, approvalTools bool, w Writes) *Server {
+	s.writeTools, s.approvalTools, s.writes = writeTools, approvalTools, w
+	return s
 }
 
 // WithPayroll switches salary, journal and bank data on or off (config
@@ -172,6 +199,12 @@ func (s *Server) refusal(a connection.Access, t Tool) string {
 		}
 		return "This connection doesn't allow " + t.Name + ". End it under Pengaturan → Asisten AI and connect again."
 	}
+	if t.Approval && !s.approvalTools {
+		return t.Name + " is switched off on this server for now: actions that need approval aren't available to assistants yet."
+	}
+	if t.Write && !t.Approval && !s.writeTools {
+		return t.Name + " is switched off on this server for now: assistants can't make changes yet."
+	}
 	if (t.Payroll || t.PayrollData) && !s.payroll {
 		return t.Name + " is switched off on this server for now: salary, journal and bank data aren't available to assistants yet."
 	}
@@ -210,8 +243,12 @@ type Tool struct {
 	// needing apotek.payroll (journals with journals_need_payroll off): it
 	// is still off while payroll data is switched off server-wide.
 	PayrollData bool
-	// Write marks a tool that changes data: logged as a write, kept a year.
+	// Write marks a tool that changes data: logged as a write, kept a year,
+	// and run once when repeated within 2 minutes (FR-8).
 	Write bool
+	// Approval marks a write tool that only asks for an admin's approval
+	// (FR-9).
+	Approval bool
 	// Live marks a tool that reads Vmedis live, with a lower rate limit.
 	Live bool
 	// Add registers the tool on a server, wrapping its handler with Run.
@@ -223,6 +260,9 @@ type Tool struct {
 type Caller struct {
 	Email string
 	Name  string
+	// ConnectionID and ClientID: the connection the call came through.
+	ConnectionID string
+	ClientID     string
 	// Payroll: the connection may see salary, journal and bank data
 	// (apotek.payroll, switched on). Without it, tools leave those fields
 	// out and say so with OmitPayroll.
@@ -293,7 +333,7 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 		if msg := s.refusal(a, t); msg != "" {
 			reason := "missing scope " + t.Scope
 			if slices.Contains(a.Scopes, t.Scope) {
-				reason = "payroll not allowed"
+				reason = "switched off or payroll not allowed"
 			}
 			finish(activity.OutcomeRefused, reason)
 			return errorResult(msg), nil, nil
@@ -319,14 +359,58 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 			return errorResult("Only admins of Apotek Aulia Farma can use this. Your account is no longer an admin."), nil, nil
 		}
 
-		caller := Caller{Email: a.AdminEmail, Name: a.AdminName}
+		caller := Caller{Email: a.AdminEmail, Name: a.AdminName, ConnectionID: a.ConnectionID, ClientID: a.ClientID}
 		caller.Payroll, caller.noPayroll = s.payrollFor(a)
+
+		var claim activity.WriteClaim
+		if t.Write {
+			if d, ok := any(in).(interface{ duplicateAllowed() bool }); !ok || !d.duplicateAllowed() {
+				claim, err = s.writes.BeginWrite(ctx, a.ConnectionID, t.Name, inputHash(inputs), s.now())
+				if err != nil {
+					slog.ErrorContext(ctx, "Checking for a repeated write", "error", err)
+					finish(activity.OutcomeError, "repeat check failed")
+					return errorResult("The request could not be checked. Try again in a moment."), nil, nil
+				}
+				if claim.ID == 0 {
+					if claim.Running {
+						finish(activity.OutcomeRefused, "same write running")
+						return errorResult("The same change was asked for moments ago and is still running. Wait for it, then check the result before asking again."), nil, nil
+					}
+					finish(activity.OutcomeOK, "repeated: returned the first result")
+					return replayResult(claim), nil, nil
+				}
+			}
+		}
+
 		out, err := h(ctx, caller, in)
+		if claim.ID != 0 {
+			var unknown ErrUnknownOutcome
+			switch {
+			case err == nil:
+				text, _ := json.Marshal(out)
+				if ferr := s.writes.FinishWrite(context.WithoutCancel(ctx), claim.ID, text, s.now()); ferr != nil {
+					slog.ErrorContext(ctx, "Recording a write's result", "error", ferr)
+				}
+			case errors.As(err, &unknown):
+				// Never run it again on its own: the first may have worked.
+				text, _ := json.Marshal(map[string]string{"status": "unknown", "message": unknown.Error()})
+				if ferr := s.writes.FinishWrite(context.WithoutCancel(ctx), claim.ID, text, s.now()); ferr != nil {
+					slog.ErrorContext(ctx, "Recording a write's result", "error", ferr)
+				}
+			default:
+				if ferr := s.writes.AbandonWrite(context.WithoutCancel(ctx), claim.ID); ferr != nil {
+					slog.ErrorContext(ctx, "Forgetting a failed write", "error", ferr)
+				}
+			}
+		}
 		if err != nil {
 			var ue UserError
+			var unknown ErrUnknownOutcome
 			msg := "Something went wrong. Try again in a moment."
 			if errors.As(err, &ue) {
 				msg = ue.Message
+			} else if errors.As(err, &unknown) {
+				msg = unknown.Error()
 			}
 			span.RecordError(err)
 			slog.WarnContext(ctx, "Tool call failed", "tool", t.Name, "error", err)
@@ -346,6 +430,30 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 		finish(activity.OutcomeOK, "")
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}, nil, nil
 	}
+}
+
+// inputHash identifies a write's inputs, without allowDuplicate: JSON with
+// sorted keys, hashed.
+func inputHash(inputs json.RawMessage) []byte {
+	var m map[string]any
+	dec := json.NewDecoder(bytes.NewReader(inputs))
+	dec.UseNumber() // IDs past 2^53 stay distinct
+	if dec.Decode(&m) == nil {
+		delete(m, "allowDuplicate")
+		inputs, _ = json.Marshal(m)
+	}
+	h := sha256.Sum256(inputs)
+	return h[:]
+}
+
+// replayResult answers a repeated write with the first one's result.
+func replayResult(c activity.WriteClaim) *mcp.CallToolResult {
+	text, _ := json.Marshal(map[string]any{
+		"repeated": true,
+		"note":     "The same change was made at " + c.StartedAt.In(Jakarta).Format("15:04:05") + ", less than 2 minutes ago, so it wasn't made again. This is that result. To make it again on purpose, call the tool with allowDuplicate: true.",
+		"result":   c.Result,
+	})
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}
 }
 
 // rateLimited returns a message when the connection made too many calls in

@@ -107,6 +107,8 @@ func (d *Database) Purge(ctx context.Context) (err error) {
 	}{
 		{"reads", `DELETE FROM tool_calls WHERE kind = 'read' AND called_at < $1`, now.AddDate(0, 0, -90)},
 		{"writes", `DELETE FROM tool_calls WHERE kind = 'write' AND called_at < $1`, now.AddDate(-1, 0, 0)},
+		// Results of recent writes are kept only to answer a repeat (FR-8).
+		{"recent writes", `DELETE FROM recent_writes WHERE started_at < $1`, now.Add(-10 * time.Minute)},
 	} {
 		tag, err := d.pool.Exec(ctx, q.sql, q.arg)
 		if err != nil {
