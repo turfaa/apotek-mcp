@@ -70,7 +70,7 @@ Read tools (all GET only, against vmedis-proxy-api and apotek-hris):
 | Area | Tools |
 |---|---|
 | Stock and prices | `search_drugs`, `get_drug_history`, `get_stock_opnames` |
-| Sales and shifts | `get_sales_statistics`, `get_sold_drugs`, `find_sales_invoices`, `get_shifts` |
+| Sales and shifts | `get_sales_statistics`, `get_sold_drugs`, `find_sales_invoices`, `find_sales_returns`, `get_shifts` |
 | Purchasing | `get_reorder_recommendations`, `find_purchase_orders`, `find_purchase_invoices`, `get_suppliers`, `get_invoice_calculators`, `find_rejected_drugs` |
 | Debts and bank | `get_supplier_debts` (live), `get_payment_files`, `get_bank_accounts` (payroll) |
 | Employees | `get_employees`, `get_attendance`, `get_work_logs`, `get_ed_sales` |

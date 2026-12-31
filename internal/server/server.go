@@ -51,6 +51,7 @@ func Tools(cfg config.Config, approvals *approval.Tools) []mcpserver.Tool {
 		sale.GetSalesStatistics(v),
 		sale.GetSoldDrugs(v),
 		sale.FindSalesInvoices(v),
+		sale.FindSalesReturns(v),
 		sale.GetShifts(v),
 		// Purchasing.
 		procurement.GetReorderRecommendations(v),

@@ -35,6 +35,7 @@ type status struct {
 
 type syncStatusResult struct {
 	Sales                  dumpRun `json:"sales"`
+	SalesReturns           dumpRun `json:"salesReturns"`
 	Purchases              dumpRun `json:"purchases"`
 	Suppliers              string  `json:"suppliers"`
 	Shifts                 string  `json:"shifts"`
@@ -48,11 +49,14 @@ func GetSyncStatus(v *vmedis.Client) mcpserver.Tool {
 	return mcpserver.ReadTool[SyncStatusInput]{
 		Name:  "get_sync_status",
 		Title: "Status sinkronisasi",
-		Description: "How fresh the data copied from Vmedis is: when sales and purchases last synced and how the last on-demand sync went, " +
+		Description: "How fresh the data copied from Vmedis is: when sales, sales returns and purchases last synced and how the last on-demand sync went, " +
 			"and whether suppliers, shifts, reorder recommendations or Vmedis sessions are being refreshed right now.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, _ SyncStatusInput) (any, error) {
 			var r syncStatusResult
 			if _, err := v.Get(ctx, caller, "/v1/sales/dump", nil, &r.Sales); err != nil {
+				return nil, err
+			}
+			if _, err := v.Get(ctx, caller, "/v1/sales/returns/dump", nil, &r.SalesReturns); err != nil {
 				return nil, err
 			}
 			if _, err := v.Get(ctx, caller, "/v1/procurements/dump", nil, &r.Purchases); err != nil {

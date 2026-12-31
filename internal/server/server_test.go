@@ -972,6 +972,7 @@ var toolCases = map[string][]map[string]any{
 	"get_sales_statistics":        {{"intraday": true, "from": "2026-12-01", "until": "2026-12-07"}},
 	"get_sold_drugs":              {{}},
 	"find_sales_invoices":         {{"query": "FJ", "payment": []string{"Tunai"}}, {"invoiceNumber": "FJ-0001"}},
+	"find_sales_returns":          {{"query": "FJ", "payment": []string{"TUNAI"}, "from": "2025-12-01", "until": "2026-01-31"}, {"returnId": 31}},
 	"get_shifts":                  {{}},
 	"get_reorder_recommendations": {{"query": "para"}},
 	"find_purchase_orders":        {{"from": "2026-12-01", "until": "2026-12-28", "status": "active", "supplierId": 21}, {"id": 11}},
@@ -1140,6 +1141,7 @@ func TestPayrollNeverLeaks(t *testing.T) {
 			// Patient names, when asked for.
 			for name, args := range map[string]map[string]any{
 				"find_sales_invoices": {"invoiceNumber": "FJ-0001", "includePatientNames": true},
+				"find_sales_returns":  {"returnId": 31, "includePatientNames": true},
 				"get_work_logs":       {"includePatientNames": true},
 			} {
 				text, isErr := toolText(t, e.mcp(token, "tools/call", map[string]any{"name": name, "arguments": args}))

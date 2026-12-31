@@ -108,7 +108,9 @@ type invoiceResult struct {
 	Details       map[string]string     `json:"details"`
 	Lines         []map[string]string   `json:"lines"`
 	Totals        []vmedis.LabeledValue `json:"totals"`
-	Omitted       []mcpserver.Omission  `json:"omitted,omitempty"`
+	// Returns are the invoice's returns, whenever made, oldest first.
+	Returns []invoiceReturn      `json:"returns,omitempty"`
+	Omitted []mcpserver.Omission `json:"omitted,omitempty"`
 }
 
 type ShiftsInput struct {

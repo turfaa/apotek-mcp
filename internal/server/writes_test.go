@@ -76,6 +76,7 @@ var writeCases = map[string][]map[string]any{
 	"create_salary_snapshot": {{"employeeId": 1, "month": "2026-12"}},
 	"run_sync": {
 		{"what": "sales", "from": "2026-12-01", "until": "2026-12-02"}, {"what": "sales", "stop": true},
+		{"what": "sales_returns", "from": "2026-12-01", "until": "2026-12-31"}, {"what": "sales_returns", "stop": true},
 		{"what": "purchases"}, {"what": "purchases", "stop": true}, {"what": "shifts"}, {"what": "drugs"},
 		{"what": "suppliers"}, {"what": "stock_opnames"}, {"what": "reorder_recommendations"},
 	},

@@ -18,28 +18,28 @@ import (
 )
 
 type RunSyncInput struct {
-	What string `json:"what" jsonschema:"sales, purchases, shifts, drugs, suppliers, stock_opnames or reorder_recommendations."`
+	What string `json:"what" jsonschema:"sales, sales_returns, purchases, shifts, drugs, suppliers, stock_opnames or reorder_recommendations."`
 	mcpserver.PeriodInput
-	Stop bool `json:"stop,omitempty" jsonschema:"For sales and purchases: stop the running on-demand sync instead."`
+	Stop bool `json:"stop,omitempty" jsonschema:"For sales, sales_returns and purchases: stop the running on-demand sync instead."`
 	mcpserver.WriteInput
 }
 
-var syncs = []string{"sales", "purchases", "shifts", "drugs", "suppliers", "stock_opnames", "reorder_recommendations"}
+var syncs = []string{"sales", "sales_returns", "purchases", "shifts", "drugs", "suppliers", "stock_opnames", "reorder_recommendations"}
 
 // RunSync is run_sync: copy data from Vmedis now.
 func RunSync(w *vmedis.Writer) mcpserver.Tool {
 	return mcpserver.WriteTool[RunSyncInput]{
 		Name:  "run_sync",
 		Title: "Sinkronkan dari Vmedis",
-		Description: "Copy data from Vmedis now instead of waiting for the regular sync: sales or purchases of some dates (up to 31 days, default today), " +
+		Description: "Copy data from Vmedis now instead of waiting for the regular sync: sales, sales returns (by the date they were made) or purchases of some dates (up to 31 days, default today), " +
 			"shifts, drugs, suppliers, today's stock opnames, or reorder recommendations. It runs in the background: check get_sync_status.",
 		Live: true,
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in RunSyncInput) (any, error) {
 			if !slices.Contains(syncs, in.What) {
 				return nil, mcpserver.UserError{Message: "what must be one of " + strings.Join(syncs, ", ") + "."}
 			}
-			if in.Stop && in.What != "sales" && in.What != "purchases" {
-				return nil, mcpserver.UserError{Message: "Only sales and purchases syncs can be stopped."}
+			if in.Stop && in.What != "sales" && in.What != "sales_returns" && in.What != "purchases" {
+				return nil, mcpserver.UserError{Message: "Only sales, sales_returns and purchases syncs can be stopped."}
 			}
 			period, err := in.PeriodInput.Resolve(time.Now(), 1, 31)
 			if err != nil {
@@ -48,8 +48,8 @@ func RunSync(w *vmedis.Writer) mcpserver.Tool {
 			dates := url.Values{"from": {period.From}, "until": {period.Until}}
 			var out any
 			switch in.What {
-			case "sales", "purchases":
-				path := map[string]string{"sales": "/v1/sales/dump", "purchases": "/v1/procurements/dump"}[in.What]
+			case "sales", "sales_returns", "purchases":
+				path := map[string]string{"sales": "/v1/sales/dump", "sales_returns": "/v1/sales/returns/dump", "purchases": "/v1/procurements/dump"}[in.What]
 				var st struct {
 					Running      bool       `json:"running"`
 					From         string     `json:"from"`

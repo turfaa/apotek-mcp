@@ -124,6 +124,7 @@ func TestFilterOptionsWorkAsFilters(t *testing.T) {
 		filters  []string
 	}{
 		{"find_sales_invoices", "GET /api/v2/sales/invoices", []string{"payment", "shift", "cashier", "salesman"}},
+		{"find_sales_returns", "GET /api/v2/sales/returns", []string{"payment", "shift", "cashier"}},
 		{"find_purchase_invoices", "GET /api/v2/procurements/invoices", []string{"supplier", "paymentType", "account", "operator"}},
 	} {
 		options := e.callTool(token, tc.tool, map[string]any{})["filterOptions"].(map[string]any)
@@ -171,6 +172,40 @@ func TestReadToolDetails(t *testing.T) {
 		one := e.callTool(token, "find_rejected_drugs", map[string]any{"id": 41})
 		if row["resolution"] != "UNRESOLVED" || one["resolution"] != "UNRESOLVED" || row["status"] != "Belum Diselesaikan" {
 			t.Errorf("list %v, one %v", row, one)
+		}
+	})
+
+	t.Run("sale returns", func(t *testing.T) {
+		// A returned invoice is marked in the list and lists its returns
+		// when opened, whatever day they were made.
+		row := items(e.callTool(token, "find_sales_invoices", map[string]any{}))[0]
+		if row["returned"] != "Retur Rp 500" {
+			t.Errorf("invoice row: %v", row)
+		}
+		invoice := e.callTool(token, "find_sales_invoices", map[string]any{"invoiceNumber": "FJ-0001"})
+		returns, _ := invoice["returns"].([]any)
+		if len(returns) != 1 {
+			t.Fatalf("invoice returns: %v", invoice["returns"])
+		}
+		ret := returns[0].(map[string]any)
+		if ret["returnId"] != "31" || ret["details"].(map[string]any)["payment"] != "TUNAI" || len(ret["lines"].([]any)) != 1 {
+			t.Errorf("invoice return: %v", ret)
+		}
+
+		// A list starting before coverage says so; one return links its sale.
+		list := e.callTool(token, "find_sales_returns", map[string]any{"from": "2025-12-01", "until": "2026-01-31"})
+		if list["coveredSince"] != "2026-01-01" || !strings.Contains(list["note"].(string), "before 2026-01-01") {
+			t.Errorf("list before coverage: %v %v", list["coveredSince"], list["note"])
+		}
+		if r := items(list)[0]; r["returnId"] != "31" || r["invoiceNumber"] != "FJ-0001" || r["soldAt"] == nil || r["patient"] != nil {
+			t.Errorf("return row: %v", r)
+		}
+		one := e.callTool(token, "find_sales_returns", map[string]any{"returnId": 31})
+		if one["invoiceNumber"] != "FJ-0001" || one["details"].(map[string]any)["returnNumber"] != "RPJ0001" {
+			t.Errorf("one return: %v", one)
+		}
+		if within := e.callTool(token, "find_sales_returns", map[string]any{"from": "2026-12-01", "until": "2026-12-28"}); strings.Contains(within["note"].(string), "before") {
+			t.Errorf("a covered period has the coverage note: %v", within["note"])
 		}
 	})
 

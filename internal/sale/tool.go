@@ -130,6 +130,9 @@ func FindSalesInvoices(v *vmedis.Client) mcpserver.Tool {
 			"Give invoiceNumber to open one invoice with its lines and totals. " +
 			"Invoices only have a shift since 10 December 2026: earlier ones show \"—\", aren't found by the shift filter and add no shift to filterOptions " +
 			"(get_shifts has those shifts, by cashier and time). " +
+			"The summary's Retur and Penjualan Bersih count the returns made in the period (filtered alike), whatever the sale's date; " +
+			"Total Penjualan is before returns. An invoice with returns, whenever made, has returned (e.g. \"Retur Rp 12.000\" or \"Diretur semua\"), " +
+			"and an opened invoice lists them in returns. find_sales_returns searches returns by the date they were made. " +
 			"Patient names are left out unless includePatientNames is set; query still matches them. Amounts are formatted text in rupiah.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in FindSalesInvoicesInput) (any, error) {
 			if n := strings.TrimSpace(in.InvoiceNumber); n != "" {
@@ -166,6 +169,11 @@ func salesInvoices(ctx context.Context, v *vmedis.Client, caller mcpserver.Calle
 	if err != nil {
 		return nil, err
 	}
+	for i, row := range fl.Table.Rows {
+		if b := row.BadgeLabels(); b != "" {
+			rows[i]["returned"] = b
+		}
+	}
 	r := invoicesResult{
 		List:          mcpserver.BackendPage(rows, fl.Pagination.Total, page, pageSize),
 		Period:        period,
@@ -195,9 +203,15 @@ func salesInvoice(ctx context.Context, v *vmedis.Client, caller mcpserver.Caller
 			return nil, err
 		}
 	}
+	returns := make([]invoiceReturn, len(rec.Returns))
+	for i, section := range rec.Returns {
+		if returns[i], err = invoiceReturnOf(section); err != nil {
+			return nil, err
+		}
+	}
 	return invoiceResult{
 		InvoiceNumber: number, Date: rec.Date, Details: details, Lines: orEmpty(lines), Totals: orEmpty(rec.Totals),
-		Omitted: vmedis.PatientOmission(patients, "patient"),
+		Returns: returns, Omitted: vmedis.PatientOmission(patients, "patient"),
 	}, nil
 }
 

@@ -1746,7 +1746,8 @@ paths:
       description: |
         Lists every employee with a snapshot in the month (only `employeeID`
         when it is set), with the amount the file would pay them (the
-        snapshot's `salary.total`, net after utang) and their bank account.
+        snapshot's `salary.total`, net after utang), their bank account and
+        the email address OCBC will notify.
         Employees with more than one snapshot are listed in `duplicates`
         instead of `rows`; no file can be made while there are any.
         Rows are ordered by employee name.
@@ -1814,7 +1815,9 @@ paths:
         at OCBC (NISPIDJA, or SYONIDJ1 OCBC UUS). It is dated today
         (Asia/Jakarta). Every line is 7709 ASCII characters, CRLF-terminated. The CustomerRef is `GJ<YYYYMM>-<employeeID>` with
         OCBC's DoubleCheck_CustRefNo on, so OCBC refuses the same salary
-        twice. The selection is checked again here, whatever the preview
+        twice. OCBC is asked to notify each employee that has an
+        `email` as the beneficiary; the sender's notification address is not
+        changed by it. The selection is checked again here, whatever the preview
         said. Each download is logged with `X-Email`, the month, the count
         and the total (no account details).
       parameters:
@@ -2460,6 +2463,9 @@ components:
         isActive:
           type: boolean
           description: Whether the employee currently works at the pharmacy
+        email:
+          type: [string, 'null']
+          description: The address OCBC notifies of the employee's salary transfer. Always null in work logs.
         vmedisSalesmanName:
           type: [string, 'null']
           description: The employee's full name as a Vmedis salesman (Sales). ED sale bonuses of sales with this salesman go to the employee.
@@ -2496,6 +2502,10 @@ components:
         isActive:
           type: boolean
           default: true
+        email:
+          type: string
+          maxLength: 100
+          description: The address OCBC notifies of the employee's salary transfer. An empty string is the same as none.
       required:
         - name
         - shiftFee
@@ -2515,6 +2525,10 @@ components:
         isActive:
           type: boolean
           description: Keeps its current value if not provided
+        email:
+          type: string
+          maxLength: 100
+          description: Keeps its current value if not provided; an empty string removes it.
         vmedisSalesmanName:
           type: string
           maxLength: 200
@@ -3288,7 +3302,7 @@ components:
 
     BIFASTRow:
       type: object
-      required: [employeeID, snapshotID, employeeName, amount, bankBIC, bankName, accountNumber, accountName, eligible, reason]
+      required: [employeeID, snapshotID, employeeName, amount, bankBIC, bankName, accountNumber, accountName, email, eligible, reason]
       properties:
         employeeID:
           type: integer
@@ -3312,6 +3326,9 @@ components:
           type: string
         accountName:
           type: string
+        email:
+          type: string
+          description: The address OCBC notifies of the transfer; empty when the employee has none.
         eligible:
           type: boolean
         reason:

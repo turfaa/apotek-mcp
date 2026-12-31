@@ -67,6 +67,21 @@ type Table struct {
 type TableRow struct {
 	ID      string   `json:"id"`
 	Columns []string `json:"columns"`
+	// Badges mark the row, e.g. "Retur Rp 12.000" on a returned invoice.
+	Badges []Badge `json:"badges"`
+}
+
+type Badge struct {
+	Label string `json:"label"`
+}
+
+// BadgeLabels are the row's badges as one text, empty when none.
+func (r TableRow) BadgeLabels() string {
+	labels := make([]string, len(r.Badges))
+	for i, b := range r.Badges {
+		labels[i] = b.Label
+	}
+	return strings.Join(labels, ", ")
 }
 
 type LabeledValue struct {
@@ -105,6 +120,8 @@ type FilteredList struct {
 	Pagination    Pagination `json:"pagination"`
 	LastUpdatedAt *time.Time `json:"lastUpdatedAt"`
 	Stale         bool       `json:"stale"`
+	// CoveredSince is the first date some of the list's data exists for.
+	CoveredSince string `json:"coveredSince"`
 }
 
 // Record is one v2 item (an invoice): labelled values, a table of lines and
@@ -116,6 +133,24 @@ type Record struct {
 	Meta   []LabeledValue `json:"meta"`
 	Items  *Table         `json:"items"`
 	Totals []LabeledValue `json:"totals"`
+	// Links point to related records, e.g. a return's sale.
+	Links []Link `json:"links"`
+	// Returns are a sale invoice's returns, oldest first.
+	Returns []RecordSection `json:"returns"`
+}
+
+// RecordSection is a record shown inside another: a return in its invoice.
+type RecordSection struct {
+	ID     string         `json:"id"`
+	Meta   []LabeledValue `json:"meta"`
+	Items  *Table         `json:"items"`
+	Totals []LabeledValue `json:"totals"`
+}
+
+// Link points to another record: Kind is "sale-invoice" or "sale-return".
+type Link struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
 }
 
 // Column names one header or label and the key it becomes.
