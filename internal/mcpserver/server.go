@@ -66,6 +66,11 @@ type Server struct {
 	writeTools    bool
 	approvalTools bool
 	writes        Writes
+	// explorer and explorerWrite switch the Riset Vmedis tools on: reads,
+	// and requests for calls that need approval (config explorer_tools,
+	// explorer_write_tools).
+	explorer      bool
+	explorerWrite bool
 }
 
 // Writes remembers recent writes, so a repeated one runs once (FR-8).
@@ -89,6 +94,14 @@ func New(resource string, conns Connections, act Activity, rc auth.Checker, tool
 // or off. Writes are needed when either is on.
 func (s *Server) WithWrites(writeTools, approvalTools bool, w Writes) *Server {
 	s.writeTools, s.approvalTools, s.writes = writeTools, approvalTools, w
+	return s
+}
+
+// WithExplorer switches the Riset Vmedis tools on or off: reads, and
+// requests for calls that need approval (only with reads on). Off by
+// default.
+func (s *Server) WithExplorer(reads, writes bool) *Server {
+	s.explorer, s.explorerWrite = reads, reads && writes
 	return s
 }
 
@@ -117,7 +130,7 @@ func ResourceMetadata(resource, issuer string) *oauthex.ProtectedResourceMetadat
 	return &oauthex.ProtectedResourceMetadata{
 		Resource:               resource,
 		AuthorizationServers:   []string{issuer},
-		ScopesSupported:        []string{connection.ScopeRead, connection.ScopeWrite, connection.ScopePayroll},
+		ScopesSupported:        []string{connection.ScopeRead, connection.ScopeWrite, connection.ScopePayroll, connection.ScopeExplore},
 		BearerMethodsSupported: []string{"header"},
 		ResourceName:           "Apotek Aulia Farma",
 	}
@@ -205,6 +218,14 @@ func (s *Server) refusal(a connection.Access, t Tool) string {
 	if t.Write && !t.Approval && !s.writeTools {
 		return t.Name + " is switched off on this server for now: assistants can't make changes yet."
 	}
+	if t.Explore {
+		if !s.explorer || (t.Write && !s.explorerWrite) {
+			return t.Name + " is switched off on this server for now: Riset Vmedis isn't available to assistants yet."
+		}
+		if !slices.Contains(a.Scopes, connection.ScopeExplore) {
+			return "This connection doesn't include Riset Vmedis, so it can't use " + t.Name + ". To use it, end the connection under Pengaturan → Asisten AI and connect again with \"Sertakan Riset Vmedis\" ticked."
+		}
+	}
 	if (t.Payroll || t.PayrollData) && !s.payroll {
 		return t.Name + " is switched off on this server for now: salary, journal and bank data aren't available to assistants yet."
 	}
@@ -251,6 +272,9 @@ type Tool struct {
 	Approval bool
 	// Live marks a tool that reads Vmedis live, with a lower rate limit.
 	Live bool
+	// Explore marks a Riset Vmedis tool: it needs apotek.explore, and
+	// explorer_tools (and explorer_write_tools for a write) switched on.
+	Explore bool
 	// Add registers the tool on a server, wrapping its handler with Run.
 	Add func(*mcp.Server, *Server)
 }
@@ -300,6 +324,14 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 		span.SetAttributes(attribute.String("apotek.connection_id", a.ConnectionID))
 
 		inputs, _ := json.Marshal(in)
+		logged := inputs
+		quiet := false
+		if l, ok := any(in).(InputLogger); ok {
+			// Only what the input allows goes in the log, and errors are
+			// logged without their message, which may repeat a value.
+			logged, _ = json.Marshal(l.LoggedInputs())
+			quiet = true
+		}
 		call := activity.ToolCall{
 			CalledAt:     started,
 			ConnectionID: a.ConnectionID,
@@ -308,7 +340,7 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 			Tool:         t.Name,
 			Kind:         "read",
 			Live:         t.Live,
-			Inputs:       inputs,
+			Inputs:       logged,
 			TraceID:      span.SpanContext().TraceID().String(),
 		}
 		if t.Write {
@@ -412,9 +444,15 @@ func Run[In any](s *Server, t Tool, h func(ctx context.Context, caller Caller, i
 			} else if errors.As(err, &unknown) {
 				msg = unknown.Error()
 			}
-			span.RecordError(err)
-			slog.WarnContext(ctx, "Tool call failed", "tool", t.Name, "error", err)
-			finish(activity.OutcomeError, msg)
+			if quiet {
+				span.RecordError(errors.New("tool call failed"))
+				slog.WarnContext(ctx, "Tool call failed", "tool", t.Name)
+				finish(activity.OutcomeError, "failed (message not logged)")
+			} else {
+				span.RecordError(err)
+				slog.WarnContext(ctx, "Tool call failed", "tool", t.Name, "error", err)
+				finish(activity.OutcomeError, msg)
+			}
 			return errorResult(msg), nil, nil
 		}
 
@@ -477,6 +515,13 @@ func (s *Server) rateLimited(ctx context.Context, connectionID string, live bool
 		}
 	}
 	return "", nil
+}
+
+// InputLogger is an input that says what of it may be logged, e.g. only
+// the names of its parameters: the activity log keeps that instead, and
+// errors are logged without their message.
+type InputLogger interface {
+	LoggedInputs() any
 }
 
 // UserError is an error whose message is safe and useful to show (FR-16).

@@ -57,10 +57,13 @@ type connectRequest struct {
 	RequestedScopes []string `json:"requestedScopes"`
 	// PayrollOffered: the connect page offers "Sertakan gaji, jurnal, dan
 	// rekening bank" (the client asked for apotek.payroll).
-	PayrollOffered bool       `json:"payrollOffered"`
-	Account        auth.Admin `json:"account"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	ExpiresAt      time.Time  `json:"expiresAt"`
+	PayrollOffered bool `json:"payrollOffered"`
+	// ExplorerOffered: the connect page offers "Sertakan Riset Vmedis" (the
+	// client asked for apotek.explore).
+	ExplorerOffered bool       `json:"explorerOffered"`
+	Account         auth.Admin `json:"account"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	ExpiresAt       time.Time  `json:"expiresAt"`
 }
 
 type client struct {
@@ -92,6 +95,7 @@ func (h *Handler) getConnect(w http.ResponseWriter, r *http.Request, a auth.Admi
 		RedirectURI:     req.RedirectURI,
 		RequestedScopes: strings.Fields(req.RequestedScopes),
 		PayrollOffered:  PayrollOffered(req.RequestedScopes),
+		ExplorerOffered: ExplorerOffered(req.RequestedScopes),
 		Account:         a,
 		CreatedAt:       req.CreatedAt,
 		ExpiresAt:       req.ExpiresAt,
@@ -111,6 +115,8 @@ type decision struct {
 	Access string `json:"access"`
 	// Payroll: "Sertakan gaji, jurnal, dan rekening bank" was ticked.
 	Payroll bool `json:"payroll"`
+	// Explorer: "Sertakan Riset Vmedis" was ticked.
+	Explorer bool `json:"explorer"`
 }
 
 func (h *Handler) postConnect(w http.ResponseWriter, r *http.Request, a auth.Admin) {
@@ -157,6 +163,15 @@ func (h *Handler) postConnect(w http.ResponseWriter, r *http.Request, a auth.Adm
 		}
 		if d.Decision == DecisionApproved {
 			d.GrantedScopes += " " + ScopePayroll
+		}
+	}
+	if body.Explorer {
+		if !ExplorerOffered(req.RequestedScopes) {
+			httpjson.WriteError(w, http.StatusBadRequest, "bad_request", "This assistant didn't ask for Riset Vmedis.")
+			return
+		}
+		if d.Decision == DecisionApproved {
+			d.GrantedScopes += " " + ScopeExplore
 		}
 	}
 	id := r.PathValue("id")

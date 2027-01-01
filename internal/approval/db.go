@@ -33,13 +33,13 @@ func NewDatabase(pool *pgxpool.Pool) *Database {
 }
 
 const columns = `a.id, a.connection_id, a.client_id, c.client_name, a.admin_email, a.admin_name, a.tool, a.inputs, a.summary,
-	a.fingerprint, a.status, a.created_at, a.expires_at, a.decided_at, a.decided_by, a.finished_at, a.outcome, a.result`
+	a.fingerprint, a.status, a.created_at, a.expires_at, a.decided_at, a.decided_by, a.finished_at, a.outcome, a.outcome_link, a.result`
 
 func scan(row pgx.Row) (Approval, error) {
 	var a Approval
 	err := row.Scan(&a.ID, &a.ConnectionID, &a.ClientID, &a.ClientName, &a.AdminEmail, &a.AdminName, &a.Tool, &a.Inputs,
 		&a.Summary, &a.Fingerprint, &a.Status, &a.CreatedAt, &a.ExpiresAt, &a.DecidedAt, &a.DecidedBy, &a.FinishedAt,
-		&a.Outcome, &a.Result)
+		&a.Outcome, &a.OutcomeLink, &a.Result)
 	return a, err
 }
 
@@ -137,15 +137,16 @@ func (d *Database) Decide(ctx context.Context, id, adminEmail, status string) (_
 	return cur, ErrNotPending
 }
 
-// Finish stores how an approved action ended.
-func (d *Database) Finish(ctx context.Context, id, status, outcome string, result any) error {
+// Finish stores how an approved action ended. link is a page to check it
+// on, or "".
+func (d *Database) Finish(ctx context.Context, id, status, outcome, link string, result any) error {
 	var data []byte
 	if result != nil {
 		data, _ = json.Marshal(result)
 	}
 	_, err := d.pool.Exec(ctx, `
-		UPDATE approvals SET status = $2, outcome = $3, result = $4, finished_at = $5
-		WHERE id = $1 AND status = 'approved'`, id, status, outcome, data, d.now())
+		UPDATE approvals SET status = $2, outcome = $3, result = $4, finished_at = $5, outcome_link = $6
+		WHERE id = $1 AND status = 'approved'`, id, status, outcome, data, d.now(), link)
 	if err != nil {
 		return fmt.Errorf("finish approval: %w", err)
 	}

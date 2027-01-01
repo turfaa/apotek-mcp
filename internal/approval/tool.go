@@ -36,6 +36,18 @@ func (as Actions) WithoutPayroll() Actions {
 	return out
 }
 
+// WithoutExplore is the actions that aren't Riset Vmedis calls: with
+// explorer_write_tools off, even pending ones can't run.
+func (as Actions) WithoutExplore() Actions {
+	out := Actions{}
+	for name, a := range as {
+		if !a.explore() {
+			out[name] = a
+		}
+	}
+	return out
+}
+
 // Tools turns actions into tools, and registers them in Actions.
 type Tools struct {
 	Store        Store
@@ -63,7 +75,7 @@ const approvalNote = " Nothing happens until the admin approves: this returns an
 // Add registers an action and returns its tool.
 func Add[In any](t *Tools, a Action[In]) mcpserver.Tool {
 	t.Actions[a.Name] = a
-	tool := mcpserver.Tool{Name: a.Name, Scope: connection.ScopeWrite, Write: true, Approval: true, Payroll: a.Payroll, PayrollData: a.Payroll}
+	tool := mcpserver.Tool{Name: a.Name, Scope: connection.ScopeWrite, Write: true, Approval: true, Payroll: a.Payroll, PayrollData: a.Payroll, Explore: a.Explore}
 	f, tr := false, true
 	handle := func(ctx context.Context, caller mcpserver.Caller, in In) (any, error) {
 		c, err := a.Check(ctx, caller, in)

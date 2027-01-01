@@ -44,7 +44,11 @@ func TestEndpointCoverage(t *testing.T) {
 			}
 			for _, name := range strings.Split(use, ",") {
 				name = strings.TrimSpace(name)
-				if op.Method != "GET" && !writes[name] {
+				// The one exception: call_vmedis POSTs to the explorer's
+				// read endpoint, which runs only what the proxy classes
+				// as reads (vmedis.Explorer can POST nowhere else).
+				readPost := key == "vmedis POST "+fakebackend.ExplorerRead && name == "call_vmedis"
+				if op.Method != "GET" && !writes[name] && !readPost {
 					t.Errorf("%s: read tools may only GET, but %s uses it", key, name)
 				}
 				if _, ok := tools[name]; !ok {

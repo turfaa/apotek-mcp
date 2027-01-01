@@ -23,6 +23,7 @@ import (
 	"github.com/turfaa/apotek-mcp/internal/debt"
 	"github.com/turfaa/apotek-mcp/internal/drug"
 	"github.com/turfaa/apotek-mcp/internal/employee"
+	"github.com/turfaa/apotek-mcp/internal/explorer"
 	"github.com/turfaa/apotek-mcp/internal/hris"
 	"github.com/turfaa/apotek-mcp/internal/journal"
 	"github.com/turfaa/apotek-mcp/internal/mcpserver"
@@ -41,6 +42,7 @@ func Tools(cfg config.Config, approvals *approval.Tools) []mcpserver.Tool {
 	v := vmedis.NewClient(cfg.VmedisProxyURL)
 	h := hris.NewClient(cfg.HRISProxyURL)
 	vw := vmedis.NewWriter(cfg.VmedisProxyURL)
+	vx := vmedis.NewExplorer(cfg.VmedisProxyURL)
 	hw := hris.NewWriter(cfg.HRISProxyURL)
 	return []mcpserver.Tool{
 		// Stock and prices.
@@ -110,6 +112,11 @@ func Tools(cfg config.Config, approvals *approval.Tools) []mcpserver.Tool {
 		salary.CreateSalaryTransferFile(approvals, hw),
 		salary.PostSalaryJournal(approvals, hw),
 		system.DeleteRecord(approvals, vw, hw),
+
+		// Riset Vmedis (config explorer_tools, explorer_write_tools).
+		explorer.ExploreVmedis(vx),
+		explorer.CallVmedis(vx),
+		explorer.RequestVmedisCall(approvals, vx, vw, cfg.VmedisURL),
 	}
 }
 
@@ -141,7 +148,8 @@ func New(cfg config.Config, pool *pgxpool.Pool, rc auth.Checker, transport http.
 	approvals := approval.NewTools(approvalsDB, cfg.DashboardURL)
 	mcp := mcpserver.New(cfg.MCPURL(), conns, act, rc, Tools(cfg, approvals)).
 		WithPayroll(cfg.PayrollTools).
-		WithWrites(cfg.WriteTools, cfg.ApprovalTools, act)
+		WithWrites(cfg.WriteTools, cfg.ApprovalTools, act).
+		WithExplorer(cfg.ExplorerTools, cfg.ExplorerWriteTools)
 	// Switched off, nothing can be approved either.
 	actions := approvals.Actions
 	if !cfg.ApprovalTools {
@@ -149,6 +157,9 @@ func New(cfg config.Config, pool *pgxpool.Pool, rc auth.Checker, transport http.
 	}
 	if !cfg.PayrollTools {
 		actions = actions.WithoutPayroll()
+	}
+	if !cfg.ExplorerTools || !cfg.ExplorerWriteTools {
+		actions = actions.WithoutExplore()
 	}
 
 	health := healthHandler(pool)

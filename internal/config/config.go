@@ -59,6 +59,17 @@ type Config struct {
 	// ApprovalTools switches on the high-risk tools that wait for an
 	// admin's approval in the dashboard (step 5).
 	ApprovalTools bool `mapstructure:"approval_tools"`
+	// ExplorerTools switches on the Riset Vmedis reads (explore_vmedis,
+	// call_vmedis) for connections with apotek.explore. Off by default: the
+	// rollback for Riset Vmedis.
+	ExplorerTools bool `mapstructure:"explorer_tools"`
+	// ExplorerWriteTools switches on request_vmedis_call, calls to any
+	// vmedis endpoint after an admin's approval. Needs ExplorerTools and
+	// ApprovalTools too. Off by default.
+	ExplorerWriteTools bool `mapstructure:"explorer_write_tools"`
+	// VmedisURL is the Vmedis web app's address, for the links to check a
+	// Riset Vmedis call on.
+	VmedisURL string `mapstructure:"vmedis_url"`
 }
 
 // MCPURL is the MCP endpoint, which is also the OAuth resource identifier.
@@ -74,6 +85,9 @@ func Load(files []string) (Config, error) {
 	v.SetDefault("journals_need_payroll", true)
 	v.SetDefault("write_tools", false)
 	v.SetDefault("approval_tools", false)
+	v.SetDefault("explorer_tools", false)
+	v.SetDefault("explorer_write_tools", false)
+	v.SetDefault("vmedis_url", "https://aulia.vmedis.com")
 
 	v.SetEnvPrefix("APOTEK_MCP")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
@@ -104,6 +118,7 @@ func Load(files []string) (Config, error) {
 	c.DashboardURL = strings.TrimRight(c.DashboardURL, "/")
 	c.VmedisProxyURL = strings.TrimRight(c.VmedisProxyURL, "/")
 	c.HRISProxyURL = strings.TrimRight(c.HRISProxyURL, "/")
+	c.VmedisURL = strings.TrimRight(c.VmedisURL, "/")
 	return c, nil
 }
 

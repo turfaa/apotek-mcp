@@ -24,6 +24,12 @@ func TestGrantedScopesCappedByRequest(t *testing.T) {
 		{"apotek.read apotek.payroll", "", "apotek.read"},
 		{"apotek.payroll", "apotek.payroll", ""},
 		{"apotek.read apotek.payroll", "apotek.payroll", "apotek.read apotek.payroll"},
+		// Riset Vmedis likewise: only when asked for by name, with read.
+		{"apotek.read apotek.explore", "apotek.read apotek.write apotek.explore offline_access", "apotek.read apotek.explore offline_access"},
+		{"apotek.read apotek.write apotek.explore apotek.payroll", "apotek.read apotek.write apotek.payroll apotek.explore", "apotek.read apotek.write apotek.explore apotek.payroll"},
+		{"apotek.read apotek.explore", "apotek.read apotek.payroll", "apotek.read"},
+		{"apotek.explore", "apotek.explore", ""},
+		{"apotek.read apotek.explore", "apotek.explore", "apotek.read apotek.explore"},
 		// The admin's choice can't add scopes that don't exist.
 		{"apotek.read openid", "apotek.read openid", "apotek.read"},
 	} {

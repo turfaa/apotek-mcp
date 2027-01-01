@@ -153,6 +153,12 @@ func TestRefusalMessages(t *testing.T) {
 
 	on := New(resource, nil, nil, nil, nil).WithPayroll(true)
 	off := New(resource, nil, nil, nil, nil)
+	explore := connection.Access{Scopes: []string{connection.ScopeRead, connection.ScopeExplore}}
+	exploreWrite := connection.Access{Scopes: []string{connection.ScopeRead, connection.ScopeWrite, connection.ScopeExplore}}
+	exploreRead := Tool{Name: "call_vmedis", Scope: connection.ScopeRead, Live: true, Explore: true}
+	exploreRequest := Tool{Name: "request_vmedis_call", Scope: connection.ScopeWrite, Write: true, Approval: true, Explore: true}
+	exploreOn := New(resource, nil, nil, nil, nil).WithWrites(true, true, nil).WithExplorer(true, true)
+	exploreReadsOnly := New(resource, nil, nil, nil, nil).WithWrites(true, true, nil).WithExplorer(true, false)
 	for _, tc := range []struct {
 		s    *Server
 		a    connection.Access
@@ -173,6 +179,13 @@ func TestRefusalMessages(t *testing.T) {
 		// Journals that don't need the scope still need payroll data on.
 		{off, read, Tool{Name: "search_journals", Scope: connection.ScopeRead, PayrollData: true}, "switched off"},
 		{on, read, Tool{Name: "search_journals", Scope: connection.ScopeRead, PayrollData: true}, ""},
+		// Riset Vmedis needs apotek.explore and its switches.
+		{exploreOn, read, exploreRead, "Sertakan Riset Vmedis"},
+		{allOn, explore, exploreRead, "Riset Vmedis isn't available"},
+		{exploreOn, explore, exploreRead, ""},
+		{exploreReadsOnly, exploreWrite, exploreRequest, "Riset Vmedis isn't available"},
+		{exploreOn, exploreWrite, exploreRequest, ""},
+		{exploreOn, explore, exploreRequest, "Baca dan ubah"},
 	} {
 		got := tc.s.refusal(tc.a, tc.t)
 		if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {

@@ -20,7 +20,7 @@ See README.md for what it does.
     store, the dashboard's endpoints and `Add`, which turns an `Action` into
     a tool.
   - Tools, by domain: `drug`, `sale`, `procurement`, `debt`, `employee`,
-    `salary`, `journal`, `system`.
+    `salary`, `journal`, `system`, `explorer` (Riset Vmedis).
   - Shared: `mcpserver` (the endpoint, `Run`, `ReadTool`, the GET-only
     `Backend`, paging and periods), `vmedis` and `hris` (clients of
     vmedis-proxy-api and apotek-hris, plus vmedis' display tables), `database`
@@ -46,7 +46,13 @@ See README.md for what it does.
     the role check and logging.
   - Read tools only GET (`mcpserver.Backend` has nothing else). Only write
     tools and approved actions get a `Writer` (`vmedis.NewWriter`,
-    `hris.NewWriter`).
+    `hris.NewWriter`). The one exception: `call_vmedis` POSTs to the proxy's
+    explorer read endpoint, through `vmedis.Explorer`, which can POST
+    nowhere else.
+  - Riset Vmedis tools (`Tool.Explore`) need `apotek.explore` and
+    `explorer_tools` (`explorer_write_tools` for `request_vmedis_call`).
+    Their inputs implement `mcpserver.InputLogger`, so the activity log keeps
+    only parameter names, never values.
   - Write tools are `mcpserver.WriteTool`s, off unless `write_tools`. Anything
     that moves money, changes a bank account, deletes or cancels is an
     `approval.Action`: its `Check` fetches the details shown to the admin and

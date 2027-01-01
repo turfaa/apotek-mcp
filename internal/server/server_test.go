@@ -1014,6 +1014,18 @@ func writeTools() map[string]bool {
 	return out
 }
 
+// explorerTools are the Riset Vmedis tools, by name: off in the other
+// tests, covered by TestExplorer.
+func explorerTools() map[string]bool {
+	out := map[string]bool{}
+	for _, t := range server.Tools(config.Config{}, approval.NewTools(nil, "")) {
+		if t.Explore {
+			out[t.Name] = true
+		}
+	}
+	return out
+}
+
 var payrollTools = []string{"get_bank_accounts", "get_salary", "get_salary_snapshots", "get_leave_conversions", "search_journals", "get_journal"}
 
 // connectWithPayroll connects Claude Code asking for apotek.payroll, with
@@ -1157,9 +1169,10 @@ func TestPayrollNeverLeaks(t *testing.T) {
 				called[r.Backend+" "+r.Operation] = true
 			}
 			writes := writeTools()
+			explore := explorerTools()
 			for tool, eps := range server.ToolEndpoints() {
-				if writes[tool] {
-					continue // TestWriteTools
+				if writes[tool] || explore[tool] {
+					continue // TestWriteTools, TestExplorer
 				}
 				for _, ep := range eps {
 					if !called[ep] {

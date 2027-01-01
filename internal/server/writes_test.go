@@ -179,8 +179,9 @@ func TestWriteTools(t *testing.T) {
 		}
 	}
 	writes := writeTools()
+	explore := explorerTools()
 	for tool, eps := range server.ToolEndpoints() {
-		if !writes[tool] {
+		if !writes[tool] || explore[tool] {
 			continue
 		}
 		for _, ep := range eps {

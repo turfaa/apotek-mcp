@@ -52,7 +52,10 @@ type Approval struct {
 	DecidedBy    string          `json:"decidedBy,omitempty"`
 	FinishedAt   *time.Time      `json:"finishedAt"`
 	Outcome      string          `json:"outcome,omitempty"`
-	Result       json.RawMessage `json:"result,omitempty"`
+	// OutcomeLink is a page to check the outcome on, e.g. the Vmedis page of
+	// a Riset Vmedis call.
+	OutcomeLink string          `json:"outcomeLink,omitempty"`
+	Result      json.RawMessage `json:"result,omitempty"`
 }
 
 // Details are what the approval page shows: fetched by the server, never
@@ -116,6 +119,9 @@ type Outcome struct {
 	// Result is stored and told to the assistant (get_approval_status).
 	Result any   `json:"result,omitempty"`
 	File   *File `json:"-"`
+	// Link is a page to check the outcome on, e.g. the Vmedis page the
+	// call belongs to.
+	Link string `json:"-"`
 }
 
 // Action is a high-risk action.
@@ -125,6 +131,9 @@ type Action[In any] struct {
 	Description string
 	// Payroll: needs apotek.payroll (FR-23).
 	Payroll bool
+	// Explore: a Riset Vmedis call. Needs apotek.explore, and
+	// explorer_write_tools switched on.
+	Explore bool
 	// Check validates a request and fetches what the admin approves, live.
 	// It must give the same Details for the same data: no timestamps of
 	// when it fetched.
@@ -138,12 +147,32 @@ type Action[In any] struct {
 type runner interface {
 	name() string
 	payroll() bool
+	explore() bool
+	// logged is what of the inputs the activity log keeps.
+	logged(inputs json.RawMessage) json.RawMessage
 	check(ctx context.Context, caller mcpserver.Caller, inputs json.RawMessage) (Check, error)
 	execute(ctx context.Context, caller mcpserver.Caller, inputs json.RawMessage, key string) (Outcome, error)
 }
 
 func (a Action[In]) name() string  { return a.Name }
 func (a Action[In]) payroll() bool { return a.Payroll }
+func (a Action[In]) explore() bool { return a.Explore }
+
+func (a Action[In]) logged(inputs json.RawMessage) json.RawMessage {
+	in, err := a.decode(inputs)
+	if err != nil {
+		return inputs
+	}
+	l, ok := any(in).(mcpserver.InputLogger)
+	if !ok {
+		return inputs
+	}
+	out, err := json.Marshal(l.LoggedInputs())
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return out
+}
 
 func (a Action[In]) decode(inputs json.RawMessage) (In, error) {
 	var in In

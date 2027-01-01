@@ -30,3 +30,9 @@ write_tools: false
 # files, bank accounts, journal posts, purchase order cancellations and
 # deletions (step 5).
 approval_tools: false
+# Riset Vmedis (apotek.explore): explore_vmedis and call_vmedis, and
+# request_vmedis_call (with approval_tools too). Both off by default.
+explorer_tools: false
+explorer_write_tools: false
+# The Vmedis web app, for links to check a Riset Vmedis call on.
+# vmedis_url: https://aulia.vmedis.com

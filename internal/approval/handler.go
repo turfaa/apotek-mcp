@@ -2,6 +2,7 @@ package approval
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -131,23 +132,23 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request, a auth.Admin) 
 	ctx = context.WithoutCancel(ctx)
 	started := h.now()
 	c := caller(ap)
-	finish := func(status, outcome string, result any) {
-		if err := h.db.Finish(ctx, ap.ID, status, outcome, result); err != nil {
+	finish := func(status, outcome, link string, result any) {
+		if err := h.db.Finish(ctx, ap.ID, status, outcome, link, result); err != nil {
 			slog.ErrorContext(ctx, "Recording an approval's outcome", "error", err, "approval_id", ap.ID)
 		}
-		ap.Status, ap.Outcome = status, outcome
-		h.record(ctx, ap, started, status, outcome)
+		ap.Status, ap.Outcome, ap.OutcomeLink = status, outcome, link
+		h.record(ctx, ap, act, started, status, outcome)
 	}
 
 	// Check the data again (the PRD's "data changed since the request").
 	check, err := act.check(ctx, c, ap.Inputs)
 	if err != nil {
-		finish(StatusFailed, "Couldn't check the data again, so nothing was done: "+message(err), nil)
+		finish(StatusFailed, "Couldn't check the data again, so nothing was done: "+message(err), "", nil)
 		httpjson.Write(w, http.StatusOK, decided{Approval: ap})
 		return
 	}
 	if check.Details.fingerprint() != ap.Fingerprint {
-		finish(StatusFailed, "The data changed after the assistant asked, so nothing was done. Ask the assistant again.", nil)
+		finish(StatusFailed, "The data changed after the assistant asked, so nothing was done. Ask the assistant again.", "", nil)
 		httpjson.Write(w, http.StatusOK, decided{Approval: ap})
 		return
 	}
@@ -158,11 +159,11 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request, a auth.Admin) 
 	var unknown mcpserver.ErrUnknownOutcome
 	switch {
 	case errors.As(err, &unknown):
-		finish(StatusUnknown, unknown.Error(), nil)
+		finish(StatusUnknown, unknown.Error(), unknown.Link, nil)
 	case err != nil:
-		finish(StatusFailed, message(err), nil)
+		finish(StatusFailed, message(err), out.Link, out.Result)
 	default:
-		finish(StatusSucceeded, out.Message, out.Result)
+		finish(StatusSucceeded, out.Message, out.Link, out.Result)
 		ap.Result = nil
 		httpjson.Write(w, http.StatusOK, decided{Approval: ap, File: out.File})
 		return
@@ -175,7 +176,7 @@ func (h *Handler) reject(w http.ResponseWriter, r *http.Request, a auth.Admin) {
 	if !h.decideError(w, r, ap, err) {
 		return
 	}
-	h.record(r.Context(), ap, h.now(), StatusRejected, "")
+	h.record(r.Context(), ap, h.actions[ap.Tool], h.now(), StatusRejected, "")
 	httpjson.Write(w, http.StatusOK, decided{Approval: ap})
 }
 
@@ -205,7 +206,7 @@ func (h *Handler) decideError(w http.ResponseWriter, r *http.Request, ap Approva
 
 // record logs a decision as a write of the tool, under the connection that
 // asked (FR-13).
-func (h *Handler) record(ctx context.Context, ap Approval, started time.Time, status, outcome string) {
+func (h *Handler) record(ctx context.Context, ap Approval, act runner, started time.Time, status, outcome string) {
 	result := activity.OutcomeOK
 	switch status {
 	case StatusFailed, StatusUnknown:
@@ -224,7 +225,7 @@ func (h *Handler) record(ctx context.Context, ap Approval, started time.Time, st
 		ClientID:     ap.ClientID,
 		Tool:         ap.Tool,
 		Kind:         "write",
-		Inputs:       ap.Inputs,
+		Inputs:       logged(act, ap.Inputs),
 		Outcome:      result,
 		Message:      msg,
 		DurationMS:   int(h.now().Sub(started).Milliseconds()),
@@ -233,6 +234,15 @@ func (h *Handler) record(ctx context.Context, ap Approval, started time.Time, st
 	if err != nil {
 		slog.ErrorContext(ctx, "Logging an approval", "error", err, "approval_id", ap.ID)
 	}
+}
+
+// logged is what of an approval's inputs the activity log keeps. An action
+// that isn't known here (switched off) keeps nothing.
+func logged(act runner, inputs json.RawMessage) json.RawMessage {
+	if act == nil {
+		return json.RawMessage(`{}`)
+	}
+	return act.logged(inputs)
 }
 
 func message(err error) string { return mcpserver.UserMessage(err) }

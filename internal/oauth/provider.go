@@ -7,7 +7,8 @@
 //   - iss in every authorization response (RFC 9207)
 //   - opaque access tokens valid for an hour; refresh tokens that rotate on
 //     every use and expire after 30 days unused
-//   - scopes apotek.read, apotek.write and apotek.payroll, plus offline_access
+//   - scopes apotek.read, apotek.write, apotek.payroll and apotek.explore,
+//     plus offline_access
 //
 // Sign-in and consent happen on the dashboard: the authorization endpoint
 // sends the browser to the dashboard's connect page, the admin decides there
@@ -81,6 +82,7 @@ func New(cfg Config, conns *connection.Database, jtis *Database) (*Server, error
 			goidc.NewScope(connection.ScopeRead),
 			goidc.NewScope(connection.ScopeWrite),
 			goidc.NewScope(connection.ScopePayroll),
+			goidc.NewScope(connection.ScopeExplore),
 			goidc.NewScope(connection.ScopeOfflineAccess),
 		),
 		provider.WithNoneAuthn(),

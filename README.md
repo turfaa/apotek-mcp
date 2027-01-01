@@ -58,6 +58,7 @@ Only these return addresses are kept from a document
 | `apotek.read` | Read tools |
 | `apotek.write` | Write tools, and requests for actions that need approval |
 | `apotek.payroll` | Salary, bonus, financial journal and bank account data, with either access level. Granted only if the client asked for it, and only when the admin ticks "Sertakan gaji, jurnal, dan rekening bank" |
+| `apotek.explore` | Riset Vmedis: looking up Vmedis' pages and calling its endpoints, with real data of any kind. Granted only if the client asked for it, and only when the admin ticks "Sertakan Riset Vmedis" |
 | `offline_access` | A refresh token |
 
 A connection sees only the tools its scopes allow. Payroll data also needs
@@ -111,6 +112,22 @@ approval the server fetches the details again and refuses if they changed,
 then runs the stored request, using the approval ID as the idempotency key
 where the backend takes one. A bank file goes to the admin's browser only.
 No tool approves; `get_approval_status` reports the outcome.
+
+Riset Vmedis (`internal/explorer`) needs `apotek.explore` and
+`explorer_tools: true`; both are off by default. `explore_vmedis` lists the
+v2 pages of Vmedis' menu and the endpoints a page's code calls, with their
+class (read or needs approval, decided by vmedis-proxy-api), and
+`call_vmedis` runs an endpoint classed read, live and once, answering with
+real values, a summary of every field, and the rows cut to `maxRows` (20,
+at most 200). Both count as live reads (10 a minute). `request_vmedis_call`
+also needs `apotek.write`, `approval_tools` and `explorer_write_tools`: it
+asks for one call to any endpoint, which runs once after the admin who
+asked approves it; an outcome Vmedis didn't confirm says to check in Vmedis,
+with a link to the page. The server sets `a`, `login_a`, `reg`, `uid` and
+`login_uid`; parameters holding any of them, at any depth, are refused.
+The activity log keeps only the names of the parameters, and errors
+without their message. `vmedis.Explorer` is the only client that POSTs on
+a read: to the explorer's read endpoint, and nowhere else.
 
 `internal/server/endpoints.go` lists every backend endpoint with the tools
 that use it, or why none does; a test fails when a backend adds one.

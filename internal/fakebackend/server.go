@@ -43,6 +43,11 @@ func Specs() (map[string]*Spec, error) {
 	return out, nil
 }
 
+// ExplorerRead is the one POST read tools may send: the Riset Vmedis read
+// endpoint, which runs only what vmedis-proxy-api classes as reads. Its
+// body is checked, and it is answered with its fixture, like a GET.
+const ExplorerRead = "/api/v1/vmedis/explorer/read"
+
 // Fixtures of a backend.
 func Fixtures(backend string) map[string]string {
 	if backend == "hris" {
@@ -199,7 +204,7 @@ func (s *Server) handler(spec *Spec, fixtures map[string]string) http.Handler {
 		for _, e := range spec.CheckRequest(op, vars, r.URL.Query(), r.Header) {
 			s.t.Errorf("%s fake: request doesn't follow the spec: %s", spec.Name, e)
 		}
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && !(spec.Name == "vmedis" && op.String() == "POST "+ExplorerRead) {
 			if !writes {
 				s.t.Errorf("%s fake: a tool sent %s: read tools may only GET", spec.Name, op)
 				http.Error(w, `{"error":"read only"}`, http.StatusMethodNotAllowed)
@@ -237,6 +242,18 @@ func (s *Server) handler(spec *Spec, fixtures map[string]string) http.Handler {
 			w.WriteHeader(status)
 			_, _ = w.Write(out)
 			return
+		}
+		if r.Method != http.MethodGet {
+			// The explorer's read: its body follows the spec too.
+			for _, e := range spec.CheckRequestBody(op, body) {
+				s.t.Errorf("%s fake: %s", spec.Name, e)
+			}
+			if failing {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(fail.status)
+				_, _ = w.Write([]byte(fail.body))
+				return
+			}
 		}
 		fixture, ok := fixtures[op.String()]
 		if overridden {
