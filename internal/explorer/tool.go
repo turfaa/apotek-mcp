@@ -35,7 +35,7 @@ const dataRules = " Answers hold the pharmacy's real data (patient names, salari
 
 var endpointPattern = regexp.MustCompile(`^[a-z0-9-]+/[a-z0-9-]+$`)
 
-var pagePattern = regexp.MustCompile(`^/[a-z0-9-]+-v2$`)
+var pagePattern = regexp.MustCompile(`^/[a-z0-9-]+$`)
 
 // identityParams are set by the proxy itself (FR-13).
 var identityParams = []string{"a", "login_a", "reg", "uid", "login_uid"}
@@ -145,15 +145,16 @@ func paramNames(params map[string]any) []string {
 }
 
 type ExploreInput struct {
-	Query    string `json:"query,omitempty" jsonschema:"Words of a page's title or link to list the pages of Vmedis' menu that match, e.g. retur or hutang. Leave everything empty to list every page."`
-	Page     string `json:"page,omitempty" jsonschema:"A page's link from the list, e.g. /apt-hutang-obat-v2, to see the endpoints its code calls."`
+	Query    string `json:"query,omitempty" jsonschema:"Words of a page's title or link to list the v2 pages of Vmedis that match, e.g. retur or jurnal. Leave everything empty to list every page."`
+	Page     string `json:"page,omitempty" jsonschema:"A page's link (page or one of its aliases) from the list, e.g. /jurnal-v2, to see the endpoints its code calls."`
 	Endpoint string `json:"endpoint,omitempty" jsonschema:"An endpoint, e.g. hutang-obat/index, to see its class and the pages found calling it."`
 	Refresh  bool   `json:"refresh,omitempty" jsonschema:"With page: look it up again instead of using the copy of the last day."`
 }
 
 type menuPage struct {
-	Page  string `json:"page"`
-	Title string `json:"title"`
+	Page    string   `json:"page"`
+	Title   string   `json:"title"`
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 type pageEndpoint struct {
@@ -192,7 +193,7 @@ func ExploreVmedis(x *vmedis.Explorer) mcpserver.Tool {
 	t := mcpserver.ReadTool[ExploreInput]{
 		Name:  "explore_vmedis",
 		Title: "Riset Vmedis: cari halaman dan endpoint",
-		Description: "Research how Vmedis (the pharmacy's POS) works, e.g. for a PRD. With query (or nothing): the v2 pages of Vmedis' menu. " +
+		Description: "Research how Vmedis (the pharmacy's POS) works, e.g. for a PRD. With query (or nothing): the v2 pages of Vmedis (the report app's pages its menu opens), each with its menu link, the other links that open it (aliases) and a title made from its name. " +
 			"With page: the endpoints that page's code calls, each with its class (read: call_vmedis runs it; needs_approval: only request_vmedis_call, after an admin approves), " +
 			"whether the proxy already uses it, and the code around it, which shows the parameters it is sent with. " +
 			"source page means the page's own code calls it; shared, only the code every page shares. With endpoint: its class and the pages found calling it." + dataRules,
@@ -201,7 +202,7 @@ func ExploreVmedis(x *vmedis.Explorer) mcpserver.Tool {
 			switch {
 			case in.Page != "":
 				if !pagePattern.MatchString(in.Page) {
-					return nil, mcpserver.UserError{Message: "page must be a link from the list, e.g. /apt-hutang-obat-v2."}
+					return nil, mcpserver.UserError{Message: "page must be a link from the list, e.g. /jurnal-v2."}
 				}
 				q := url.Values{"page": {in.Page}}
 				if in.Refresh {
