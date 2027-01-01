@@ -20,6 +20,10 @@ type statistics struct {
 	PulledAt      time.Time `json:"pulledAt"`
 	TotalSales    float64   `json:"totalSales"`
 	NumberOfSales int       `json:"numberOfSales"`
+	// The returns made (Retur Penjualan), null before 2026-01-01, whose
+	// returns aren't known.
+	TotalReturns    *float64 `json:"totalReturns"`
+	NumberOfReturns *int     `json:"numberOfReturns"`
 }
 
 type salesStatisticsResult struct {
@@ -38,6 +42,10 @@ type soldDrug struct {
 	Drug        vmedis.Drug `json:"drug"`
 	Occurrences int         `json:"occurrences"`
 	TotalAmount float64     `json:"totalAmount"`
+	// The drug's returned lines, of the returns made in the period; null
+	// before 2026-01-01.
+	ReturnOccurrences *int     `json:"returnOccurrences"`
+	ReturnAmount      *float64 `json:"returnAmount"`
 	// SaleLine identifies a drug that isn't in the drug list, whose Drug is
 	// empty.
 	SaleLine *struct {
@@ -48,7 +56,12 @@ type soldDrug struct {
 
 // row is the drug as the tool returns it.
 func (d soldDrug) row() soldDrugRow {
-	r := soldDrugRow{DrugBrief: d.Drug.Brief(), Occurrences: d.Occurrences, TotalAmount: d.TotalAmount}
+	r := soldDrugRow{DrugBrief: d.Drug.Brief(), Occurrences: d.Occurrences, TotalAmount: d.TotalAmount,
+		ReturnOccurrences: d.ReturnOccurrences, ReturnAmount: d.ReturnAmount}
+	if d.ReturnAmount != nil {
+		net := d.TotalAmount - *d.ReturnAmount
+		r.NetAmount = &net
+	}
 	if d.SaleLine == nil {
 		return r
 	}
@@ -70,7 +83,13 @@ type soldDrugRow struct {
 	// Occurrences is how many sale lines had the drug.
 	Occurrences int     `json:"occurrences"`
 	TotalAmount float64 `json:"totalAmount"`
-	Note        string  `json:"note,omitempty"`
+	// ReturnOccurrences is how many return lines had the drug,
+	// ReturnAmount their value and NetAmount TotalAmount minus it; null when
+	// the period's returns aren't known.
+	ReturnOccurrences *int     `json:"returnOccurrences"`
+	ReturnAmount      *float64 `json:"returnAmount"`
+	NetAmount         *float64 `json:"netAmount"`
+	Note              string   `json:"note,omitempty"`
 }
 
 type soldDrugsResult struct {

@@ -21,7 +21,9 @@ func GetSalesStatistics(v *vmedis.Client) mcpserver.Tool {
 		Name:  "get_sales_statistics",
 		Title: "Statistik penjualan",
 		Description: "Total sales (omzet) and number of sales per day over a period of up to 366 days (default the last 7 days). " +
-			"daily has each day's final total; for today it is the total so far. intraday adds the running totals recorded during each day.",
+			"daily has each day's final total; for today it is the total so far. intraday adds the running totals recorded during each day. " +
+			"totalSales is before returns. totalReturns and numberOfReturns are the returns made that day (Retur Penjualan), whatever the sale's date, " +
+			"so net sales are totalSales minus totalReturns; they are null before 1 January 2026, whose returns aren't known.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in SalesStatisticsInput) (any, error) {
 			period, err := in.PeriodInput.Resolve(time.Now(), 7, 366)
 			if err != nil {
@@ -54,7 +56,10 @@ func GetSoldDrugs(v *vmedis.Client) mcpserver.Tool {
 		Title: "Obat terjual",
 		Description: "The drugs sold in a period of up to 92 days (default today), most sold (by totalAmount, in rupiah) first, " +
 			"with how many sale lines had each and its current stock. Use it for \"what sold well, and is it nearly out?\". " +
-			"Services, and lines without a drug code, are included; their note says so.",
+			"Services, and lines without a drug code, are included; their note says so. " +
+			"totalAmount is before returns; returnOccurrences and returnAmount are the drug's return lines made in the period, whenever it was sold, " +
+			"and netAmount is totalAmount minus returnAmount (can be negative: a drug only returned in the period is listed with totalAmount 0). " +
+			"They are null when the period starts before 1 January 2026, whose returns aren't known.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in SoldDrugsInput) (any, error) {
 			page, pageSize, err := in.PageInput.Resolve()
 			if err != nil {

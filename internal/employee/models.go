@@ -160,13 +160,19 @@ type edSale struct {
 	UnitPrice       string      `json:"unitPrice"`
 	Discount        string      `json:"discount"`
 	Base            string      `json:"base"`
-	BonusRate       string      `json:"bonusRate,omitempty"`
-	Bonus           string      `json:"bonus,omitempty"`
-	VmedisSalesman  string      `json:"vmedisSalesman,omitempty"`
-	VmedisCashier   string      `json:"vmedisCashier,omitempty"`
-	CreatedByName   string      `json:"createdByName,omitempty"`
-	CreatedAt       time.Time   `json:"createdAt"`
-	Locked          bool        `json:"locked"`
+	// ReturnedAmount and ReturnedBase are what came back of the line
+	// (Retur Penjualan) as last checked; the bonus is EffectiveBase × rate.
+	ReturnedAmount        string    `json:"returnedAmount"`
+	ReturnedBase          string    `json:"returnedBase"`
+	EffectiveBase         string    `json:"effectiveBase"`
+	ReturnedAfterSnapshot bool      `json:"returnedAfterSnapshot"`
+	BonusRate             string    `json:"bonusRate,omitempty"`
+	Bonus                 string    `json:"bonus,omitempty"`
+	VmedisSalesman        string    `json:"vmedisSalesman,omitempty"`
+	VmedisCashier         string    `json:"vmedisCashier,omitempty"`
+	CreatedByName         string    `json:"createdByName,omitempty"`
+	CreatedAt             time.Time `json:"createdAt"`
+	Locked                bool      `json:"locked"`
 }
 
 type edSummary struct {
@@ -187,10 +193,13 @@ type edSalesResult struct {
 	Month string `json:"month"`
 	Rate  string `json:"rate,omitempty"`
 	mcpserver.List[edSale]
-	Summary []edSummary          `json:"summary"`
-	Total   edTotal              `json:"total"`
-	Omitted []mcpserver.Omission `json:"omitted,omitempty"`
-	Note    string               `json:"note,omitempty"`
+	Summary []edSummary `json:"summary"`
+	Total   edTotal     `json:"total"`
+	// ReturnsUnchecked: the returns couldn't be checked just now, so the
+	// records show the last checked values.
+	ReturnsUnchecked bool                 `json:"returnsUnchecked"`
+	Omitted          []mcpserver.Omission `json:"omitted,omitempty"`
+	Note             string               `json:"note,omitempty"`
 }
 
 type edCandidate struct {
@@ -212,8 +221,12 @@ type edCandidate struct {
 	Recipient       *edEmployee `json:"recipient"`
 	RecipientSource string      `json:"recipientSource"`
 	AlreadyRecorded bool        `json:"alreadyRecorded"`
-	SaleMonth       string      `json:"saleMonth"`
-	SalaryMonth     string      `json:"salaryMonth"`
+	// ReturnedAmount is how much of the line came back so far, nil when
+	// unknown. A FullyReturned line can't be recorded.
+	ReturnedAmount *string `json:"returnedAmount"`
+	FullyReturned  bool    `json:"fullyReturned"`
+	SaleMonth      string  `json:"saleMonth"`
+	SalaryMonth    string  `json:"salaryMonth"`
 }
 
 type edCandidatesResult struct {

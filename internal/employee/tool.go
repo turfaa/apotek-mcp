@@ -253,7 +253,11 @@ func GetEDSales(h *hris.Client) mcpserver.Tool {
 		Description: "ED sales: sales of drugs near their expiry date (ED) that earn the employee who made them a bonus. " +
 			"view recorded lists what was recorded for a salary month, per line and per employee. " +
 			"view candidates lists sale lines in a period (up to 31 days, default today) that could be recorded, most recent first, and whether " +
-			"they already are: only discounted lines, unless discounted is false. total counts all that match.",
+			"they already are: only discounted lines, unless discounted is false. total counts all that match. " +
+			"Returns (Retur Penjualan) lower the bonus: a record's base is the line as sold, effectiveBase is base minus returnedBase (never below 0), " +
+			"and the bonus and the summary's and total's base are on effectiveBase. A return after the salary month's snapshot changes nothing paid: " +
+			"returnedAfterSnapshot marks it. returnsUnchecked means the returns couldn't be checked just now. " +
+			"A candidate with fullyReturned can't be recorded.",
 		Handle: func(ctx context.Context, caller mcpserver.Caller, in EDSalesInput) (any, error) {
 			page, pageSize, err := in.PageInput.Resolve()
 			if err != nil {
@@ -271,16 +275,17 @@ func GetEDSales(h *hris.Client) mcpserver.Tool {
 					q.Set("employeeID", strconv.FormatInt(in.EmployeeID, 10))
 				}
 				var resp struct {
-					Month   string      `json:"month"`
-					Rate    string      `json:"rate"`
-					Records []edSale    `json:"records"`
-					Summary []edSummary `json:"summary"`
-					Total   edTotal     `json:"total"`
+					Month            string      `json:"month"`
+					Rate             string      `json:"rate"`
+					Records          []edSale    `json:"records"`
+					Summary          []edSummary `json:"summary"`
+					Total            edTotal     `json:"total"`
+					ReturnsUnchecked bool        `json:"returnsUnchecked"`
 				}
 				if _, err := h.Get(ctx, caller, "/v1/ed-sales", q, &resp); err != nil {
 					return nil, err
 				}
-				r := edSalesResult{View: "recorded", Month: month, Rate: resp.Rate, List: mcpserver.PageOf(orEmpty(resp.Records), page, pageSize), Summary: orEmpty(resp.Summary), Total: resp.Total}
+				r := edSalesResult{View: "recorded", Month: month, Rate: resp.Rate, List: mcpserver.PageOf(orEmpty(resp.Records), page, pageSize), Summary: orEmpty(resp.Summary), Total: resp.Total, ReturnsUnchecked: resp.ReturnsUnchecked}
 				if !caller.Payroll {
 					// Each employee's base times the one rate is their bonus,
 					// so per-employee and total bases go too. A line's base is

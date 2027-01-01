@@ -252,3 +252,37 @@ func TestSoldDrugsNotInTheDrugList(t *testing.T) {
 		}
 	}
 }
+
+// get_sold_drugs passes the period's returns on per drug, with the net: a
+// drug only returned has a negative net, and before 2026 all are null.
+func TestSoldDrugsWithReturns(t *testing.T) {
+	e := setupWith(t, writesOn)
+	token, _ := e.connectWith("read", false)
+	e.fake.SetFunc("vmedis", "GET /api/v1/sales/drugs", func(q url.Values) string {
+		return `{"drugs":[{"drug":{"vmedisCode":"OB1","name":"Paracetamol 500"},"occurrences":4,"totalAmount":500,"returnOccurrences":1,"returnAmount":100},` +
+			`{"drug":{"vmedisCode":"OB2","name":"Obat Diretur"},"occurrences":0,"totalAmount":0,"returnOccurrences":1,"returnAmount":250},` +
+			`{"drug":{"vmedisCode":"OB3","name":"Obat Lama"},"occurrences":1,"totalAmount":300,"returnOccurrences":null,"returnAmount":null}]}`
+	})
+	rows := items(e.callTool(token, "get_sold_drugs", map[string]any{}))
+	if len(rows) != 3 {
+		t.Fatalf("got %d rows, want 3", len(rows))
+	}
+	for _, want := range []struct {
+		code                 string
+		times, returned, net any
+	}{
+		{"OB1", 1.0, 100.0, 400.0},
+		{"OB3", nil, nil, nil},
+		{"OB2", 1.0, 250.0, -250.0},
+	} {
+		var row map[string]any
+		for _, r := range rows {
+			if r["vmedisCode"] == want.code {
+				row = r
+			}
+		}
+		if row == nil || row["returnOccurrences"] != want.times || row["returnAmount"] != want.returned || row["netAmount"] != want.net {
+			t.Errorf("%s: got %v, want %+v", want.code, row, want)
+		}
+	}
+}
