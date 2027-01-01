@@ -61,7 +61,15 @@ func (b *Backend) do(ctx context.Context, caller Caller, method, path string, qu
 // an unknown outcome.
 func (b *Backend) send(ctx context.Context, caller Caller, method string, read bool, path string, query url.Values, body []byte, headers map[string]string, out any) (_ http.Header, err error) {
 	ctx, span := telemetry.StartSpan(ctx, b.span, attribute.String("apotek.path", path), attribute.String("http.request.method", method))
-	defer telemetry.EndSpan(span, &err)
+	// The span records an error answer by its status only: the service's
+	// message may repeat the request (Riset Vmedis' parameters, for one).
+	var spanErr error
+	defer func() {
+		if spanErr == nil {
+			spanErr = err
+		}
+		telemetry.EndSpan(span, &spanErr)
+	}()
 
 	u := b.baseURL + path
 	if len(query) > 0 {
@@ -100,6 +108,7 @@ func (b *Backend) send(ctx context.Context, caller Caller, method string, read b
 
 	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		spanErr = fmt.Errorf("%s answered %d", b.Name, resp.StatusCode)
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		msg := fmt.Sprintf("The pharmacy's %s answered with an error (%d).", b.Name, resp.StatusCode)
 		switch resp.StatusCode {

@@ -215,7 +215,9 @@ func (h *Handler) record(ctx context.Context, ap Approval, act runner, started t
 		result = activity.OutcomeRefused
 	}
 	msg := "approval " + status
-	if outcome != "" {
+	// A Riset Vmedis outcome can repeat vmedis' answer, and with it a
+	// parameter's value: the log keeps only the status (FR-17).
+	if outcome != "" && (act == nil || !act.explore()) {
 		msg += ": " + outcome
 	}
 	err := h.log.LogToolCall(context.WithoutCancel(ctx), activity.ToolCall{

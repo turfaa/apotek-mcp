@@ -25,6 +25,8 @@ func explorerOn(c *config.Config) {
 	c.WriteTools, c.ApprovalTools = true, true
 	c.ExplorerTools, c.ExplorerWriteTools = true, true
 	c.VmedisURL = vmedisURL
+	// Vmedis answers can hold payroll data: the tools need it switched on.
+	c.PayrollTools = true
 }
 
 // connectWithExplorer connects Claude Code asking for apotek.explore, with
@@ -162,8 +164,12 @@ func TestExplorerRefusals(t *testing.T) {
 		"login_uid":        {"endpoint": "jurnal/list", "params": map[string]any{"login_uid": 1}},
 		"nested":           {"endpoint": "jurnal/list", "params": map[string]any{"filter": map[string]any{"a": "x"}}},
 		"nested in a list": {"endpoint": "jurnal/list", "params": map[string]any{"rows": []any{map[string]any{"x": 1}, map[string]any{"deep": map[string]any{"uid": 1}}}}},
-		"invalid name":     {"endpoint": "jurnal/list/x"},
-		"too many rows":    {"endpoint": "jurnal/list", "maxRows": 201},
+		// Names PHP reads as an identity parameter.
+		"a[]":           {"endpoint": "jurnal/list", "params": map[string]any{"a[]": "x"}},
+		"login.a":       {"endpoint": "jurnal/list", "params": map[string]any{"login.a": "x"}},
+		"uid[0]":        {"endpoint": "jurnal/list", "params": map[string]any{"filter": map[string]any{"uid[0]": 1}}},
+		"invalid name":  {"endpoint": "jurnal/list/x"},
+		"too many rows": {"endpoint": "jurnal/list", "maxRows": 201},
 	}
 	for _, name := range rule2 {
 		cases["rule 2 "+name] = map[string]any{"endpoint": name}
@@ -312,6 +318,34 @@ func TestExplorerApprovals(t *testing.T) {
 		t.Errorf("deletion not warned about: %v", got["details"])
 	}
 
+	// Numbers are shown and sent exactly as the assistant gave them, and a
+	// key that could read as nesting is quoted on the approval page.
+	exact := e.requestApproval(token, "request_vmedis_call", map[string]any{"endpoint": "jurnal/delete", "page": "/jurnal-v2",
+		"params": map[string]any{"jrlid": json.Number("9007199254740993"), "filter.id": 5, "filter": map[string]any{"id": 6}}})
+	_, got = e.internalDo("GET", "/internal/v1/approvals/"+exact, adminEmail, nil)
+	details = fmt.Sprint(got["details"])
+	for _, want := range []string{"9007199254740993", `Parameter ["filter.id"]`, "Parameter filter.id"} {
+		if !strings.Contains(details, want) {
+			t.Errorf("approval page lacks %q: %s", want, details)
+		}
+	}
+	e.internalDo("POST", "/internal/v1/approvals/"+exact+"/approve", adminEmail, nil)
+	if reqs := e.fake.Requests(); !strings.Contains(string(reqs[len(reqs)-1].Body), `"jrlid":9007199254740993`) {
+		t.Errorf("sent: %s", reqs[len(reqs)-1].Body)
+	}
+
+	// Vmedis refuses: the admin sees why, the log doesn't (it may repeat a
+	// parameter).
+	e.fake.Fail("vmedis", "POST /api/v1/vmedis/explorer/approved-calls", http.StatusUnprocessableEntity, `{"status":"failed","error":"Nilai `+plantedParam+` tidak valid"}`)
+	refused := e.requestApproval(token, "request_vmedis_call", map[string]any{"endpoint": "jurnal/delete", "params": map[string]any{"jrlid": 8}})
+	_, got = e.internalDo("POST", "/internal/v1/approvals/"+refused+"/approve", adminEmail, nil)
+	if a := got["approval"].(map[string]any); a["status"] != "failed" || !strings.Contains(fmt.Sprint(a["outcome"]), plantedParam) {
+		t.Errorf("refused: %v", got)
+	}
+	if logged := e.loggedInputs(); strings.Contains(logged, plantedParam) {
+		t.Errorf("vmedis' refusal reached the log: %s", logged)
+	}
+
 	// Vmedis doesn't confirm: perlu dicek, check in Vmedis, with the link;
 	// never sent again.
 	e.fake.Fail("vmedis", "POST /api/v1/vmedis/explorer/approved-calls", http.StatusGatewayTimeout, `{"status":"unknown","error":"no answer"}`)
@@ -369,5 +403,31 @@ func TestExplorerApprovalsSwitchedOff(t *testing.T) {
 	}
 	if len(e.fake.Writes()) != before {
 		t.Error("sent a call")
+	}
+}
+
+// Vmedis answers can hold salaries, journals and bank accounts: with payroll
+// data switched off, the Riset Vmedis tools are hidden and can't be called.
+func TestExplorerNeedsPayrollData(t *testing.T) {
+	e := setupWith(t, func(c *config.Config) { explorerOn(c); c.PayrollTools = false })
+	token := e.connectWithExplorer("read_write", true)
+	r := e.mcp(token, "tools/list", map[string]any{})
+	if r.status != http.StatusOK {
+		t.Fatalf("tools/list: %d", r.status)
+	}
+	listed := fmt.Sprint(r.body)
+	for _, name := range explorerNames {
+		if strings.Contains(listed, name) {
+			t.Errorf("%s is listed", name)
+		}
+		r := e.mcp(token, "tools/call", map[string]any{"name": name, "arguments": map[string]any{"endpoint": "jurnal/list"}})
+		if !strings.Contains(fmt.Sprint(r.body), "unknown tool") {
+			t.Errorf("%s: %v", name, r.body)
+		}
+	}
+	for _, req := range e.fake.Requests() {
+		if strings.Contains(req.Operation, "/explorer/") {
+			t.Errorf("reached the proxy: %s", req.Operation)
+		}
 	}
 }

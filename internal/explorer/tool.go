@@ -11,6 +11,7 @@
 package explorer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,7 +77,7 @@ func identityParam(v any, path string) string {
 		sort.Strings(keys)
 		for _, k := range keys {
 			p := join(path, k)
-			if slices.Contains(identityParams, strings.ToLower(strings.TrimSpace(k))) {
+			if slices.Contains(identityParams, paramName(k)) {
 				return p
 			}
 			if found := identityParam(x[k], p); found != "" {
@@ -92,11 +94,40 @@ func identityParam(v any, path string) string {
 	return ""
 }
 
+// A key that could be read as nesting (it holds a dot or a bracket, or is
+// empty) is quoted, so two different payloads never look the same.
 func join(path, key string) string {
+	if key == "" || strings.ContainsAny(key, ".[]\"") || strings.TrimSpace(key) != key {
+		return path + "[" + strconv.Quote(key) + "]"
+	}
 	if path == "" {
 		return key
 	}
 	return path + "." + key
+}
+
+// Params are a call's parameters. Numbers keep exactly what was sent
+// (json.Number): a float64 would round an ID over 2^53, and the admin would
+// approve a different call than the one sent.
+type Params map[string]any
+
+func (p *Params) UnmarshalJSON(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		return err
+	}
+	*p = m
+	return nil
+}
+
+// paramName is the name a parameter key may reach vmedis as: PHP reads
+// a[x] as a, and login.a or "login a" as login_a.
+func paramName(key string) string {
+	name, _, _ := strings.Cut(key, "[")
+	name = strings.NewReplacer(".", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
+	return strings.TrimSpace(name)
 }
 
 // paramPath is one value of a call's parameters.
@@ -238,6 +269,8 @@ func ExploreVmedis(x *vmedis.Explorer) mcpserver.Tool {
 		},
 	}.Tool()
 	t.Explore = true
+	// Vmedis answers can hold salaries, journals and bank accounts.
+	t.PayrollData = true
 	return t
 }
 
@@ -266,10 +299,10 @@ func fitPage(p pageCode) pageCode {
 }
 
 type CallInput struct {
-	Endpoint string         `json:"endpoint" jsonschema:"An endpoint classed read, e.g. apt-lap-returpenjualanobat-batch/index-retur-v2 (explore_vmedis shows the class)."`
-	Params   map[string]any `json:"params,omitempty" jsonschema:"The parameters, as the page's code sends them (its excerpt shows them), e.g. {\"tanggal1\":\"2026-12-01\"}. Never a, login_a, reg, uid or login_uid: the server sets those."`
-	MaxRows  int            `json:"maxRows,omitempty" jsonschema:"Cut every list in the answer to this many rows: 20 by default, at most 200. fields still describes every row received."`
-	Path     string         `json:"path,omitempty" jsonschema:"Open one part of the answer, e.g. data[0].detail."`
+	Endpoint string `json:"endpoint" jsonschema:"An endpoint classed read, e.g. apt-lap-returpenjualanobat-batch/index-retur-v2 (explore_vmedis shows the class)."`
+	Params   Params `json:"params,omitempty" jsonschema:"The parameters, as the page's code sends them (its excerpt shows them), e.g. {\"tanggal1\":\"2026-12-01\"}. Never a, login_a, reg, uid or login_uid: the server sets those."`
+	MaxRows  int    `json:"maxRows,omitempty" jsonschema:"Cut every list in the answer to this many rows: 20 by default, at most 200. fields still describes every row received."`
+	Path     string `json:"path,omitempty" jsonschema:"Open one part of the answer, e.g. data[0].detail."`
 }
 
 // LoggedInputs keeps only the parameters' names (FR-17).
@@ -331,13 +364,15 @@ func CallVmedis(x *vmedis.Explorer) mcpserver.Tool {
 		},
 	}.Tool()
 	t.Explore = true
+	// Vmedis answers can hold salaries, journals and bank accounts.
+	t.PayrollData = true
 	return t
 }
 
 type RequestInput struct {
-	Endpoint string         `json:"endpoint" jsonschema:"The endpoint to call, e.g. jurnal/create."`
-	Params   map[string]any `json:"params,omitempty" jsonschema:"Exactly the parameters to send, as the page's code sends them. Never a, login_a, reg, uid or login_uid: the server sets those."`
-	Page     string         `json:"page,omitempty" jsonschema:"The page whose code calls it, e.g. /jurnal-v2 (explore_vmedis), so the admin can check the outcome there."`
+	Endpoint string `json:"endpoint" jsonschema:"The endpoint to call, e.g. jurnal/create."`
+	Params   Params `json:"params,omitempty" jsonschema:"Exactly the parameters to send, as the page's code sends them. Never a, login_a, reg, uid or login_uid: the server sets those."`
+	Page     string `json:"page,omitempty" jsonschema:"The page whose code calls it, e.g. /jurnal-v2 (explore_vmedis), so the admin can check the outcome there."`
 }
 
 // LoggedInputs keeps only the parameters' names (FR-17).
@@ -397,7 +432,7 @@ func RequestVmedisCall(t *approval.Tools, x *vmedis.Explorer, w *vmedis.Writer, 
 				{Label: "Pengguna Vmedis", Value: "Akun Vmedis server (vmedis_v2.uid)"},
 				{Label: "Diminta oleh", Value: caller.Email},
 			}
-			paths := paramPaths(in.Params, "")
+			paths := paramPaths(map[string]any(in.Params), "")
 			if len(paths) == 0 {
 				fields = append(fields, approval.Field{Label: "Parameter", Value: "(tidak ada)", FromAssistant: true})
 			}

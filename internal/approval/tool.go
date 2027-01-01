@@ -75,7 +75,7 @@ const approvalNote = " Nothing happens until the admin approves: this returns an
 // Add registers an action and returns its tool.
 func Add[In any](t *Tools, a Action[In]) mcpserver.Tool {
 	t.Actions[a.Name] = a
-	tool := mcpserver.Tool{Name: a.Name, Scope: connection.ScopeWrite, Write: true, Approval: true, Payroll: a.Payroll, PayrollData: a.Payroll, Explore: a.Explore}
+	tool := mcpserver.Tool{Name: a.Name, Scope: connection.ScopeWrite, Write: true, Approval: true, Payroll: a.Payroll, PayrollData: a.Payroll || a.Explore, Explore: a.Explore}
 	f, tr := false, true
 	handle := func(ctx context.Context, caller mcpserver.Caller, in In) (any, error) {
 		c, err := a.Check(ctx, caller, in)

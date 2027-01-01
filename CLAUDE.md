@@ -52,7 +52,9 @@ See README.md for what it does.
   - Riset Vmedis tools (`Tool.Explore`) need `apotek.explore` and
     `explorer_tools` (`explorer_write_tools` for `request_vmedis_call`).
     Their inputs implement `mcpserver.InputLogger`, so the activity log keeps
-    only parameter names, never values.
+    only parameter names, never values, and a decision's log line only its
+    status. They are `PayrollData` (vmedis answers can hold any data), and
+    their `params` keep numbers exact (`explorer.Params`, `json.Number`).
   - Write tools are `mcpserver.WriteTool`s, off unless `write_tools`. Anything
     that moves money, changes a bank account, deletes or cancels is an
     `approval.Action`: its `Check` fetches the details shown to the admin and
