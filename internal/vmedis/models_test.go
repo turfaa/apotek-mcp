@@ -51,3 +51,20 @@ func TestRecordsFailsClosed(t *testing.T) {
 		t.Error("unknown detail label: no error")
 	}
 }
+
+// An Optional column may be there or not; the others still must be.
+func TestRecordsOptionalColumn(t *testing.T) {
+	cs := Columns{{Header: "Obat", Key: "drug"}, {Header: "Tuslah", Key: "tuslah", Optional: true}}
+	for name, tbl := range map[string]Table{
+		"without": {Header: []string{"Obat"}, Rows: []TableRow{{Columns: []string{"A"}}}},
+		"with":    {Header: []string{"Tuslah", "Obat"}, Rows: []TableRow{{Columns: []string{"Rp0", "A"}}}},
+	} {
+		rows, err := tbl.Records(cs, "", false)
+		if err != nil || len(rows) != 1 || rows[0]["drug"] != "A" {
+			t.Errorf("%s: got %v, %v", name, rows, err)
+		}
+	}
+	if _, err := (Table{Header: []string{"Tuslah"}, Rows: []TableRow{{Columns: []string{"Rp0"}}}}).Records(cs, "", false); err == nil {
+		t.Error("required column missing: no error")
+	}
+}

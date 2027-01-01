@@ -51,6 +51,8 @@ var (
 		{Header: "Jumlah", Key: "quantity"},
 		{Header: "Harga Satuan", Key: "unitPrice"},
 		{Header: "Potongan", Key: "discount"},
+		// As vmedis' return report has it, which can differ from the sale.
+		{Header: "Tuslah + Embalase", Key: "tuslahEmbalase", Optional: true},
 		{Header: "Total", Key: "total"},
 	}
 )

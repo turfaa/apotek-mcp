@@ -161,6 +161,9 @@ type Column struct {
 	Patient bool
 	// Secret marks a column never returned, such as a Vmedis session token.
 	Secret bool
+	// Optional marks a column a table may leave out, such as one the proxy
+	// is about to add: the table is read with or without it.
+	Optional bool
 }
 
 func (c Column) hidden(patients bool) bool { return c.Secret || c.Patient && !patients }
@@ -184,14 +187,11 @@ func formatChanged(what string) error {
 }
 
 // Records turns the table's rows into fields named by cs. The header must
-// be exactly cs, in any order. idKey, if set, gets each row's ID. Patient
+// be exactly cs, in any order, less any Optional columns. idKey, if set, gets each row's ID. Patient
 // columns are left out unless patients is true.
 func (t Table) Records(cs Columns, idKey string, patients bool) ([]map[string]string, error) {
 	if len(t.Rows) == 0 && len(t.Header) == 0 {
 		return []map[string]string{}, nil
-	}
-	if len(t.Header) != len(cs) {
-		return nil, formatChanged(fmt.Sprintf("header %q", t.Header))
 	}
 	cols := make([]Column, len(t.Header))
 	for i, h := range t.Header {
@@ -200,6 +200,11 @@ func (t Table) Records(cs Columns, idKey string, patients bool) ([]map[string]st
 			return nil, formatChanged(fmt.Sprintf("header %q", t.Header))
 		}
 		cols[i] = c
+	}
+	for _, c := range cs {
+		if !c.Optional && !slices.Contains(t.Header, c.Header) {
+			return nil, formatChanged(fmt.Sprintf("header %q", t.Header))
+		}
 	}
 	out := make([]map[string]string, 0, len(t.Rows))
 	for _, r := range t.Rows {
