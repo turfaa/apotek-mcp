@@ -479,6 +479,9 @@ func RequestVmedisCall(t *approval.Tools, x *vmedis.Explorer, w *vmedis.Writer, 
 			var unknown mcpserver.ErrUnknownOutcome
 			if errors.As(err, &unknown) {
 				unknown.CheckIn, unknown.Link = "Vmedis", link(in.Page)
+				// Vmedis' own message, secrets hidden by the proxy. The
+				// admin sees it, the activity log doesn't (FR-17).
+				unknown.Reason = unknown.Detail
 				return approval.Outcome{}, unknown
 			}
 			if err != nil {

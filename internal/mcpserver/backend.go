@@ -124,7 +124,7 @@ func (b *Backend) send(ctx context.Context, caller Caller, method string, read b
 				}
 			}
 			if !read && resp.StatusCode >= 500 {
-				return nil, fmt.Errorf("%s answered %d: %q: %w", b.Name, resp.StatusCode, errorMessage(body), ErrUnknownOutcome{Service: b.Name})
+				return nil, fmt.Errorf("%s answered %d: %q: %w", b.Name, resp.StatusCode, errorMessage(body), ErrUnknownOutcome{Service: b.Name, Detail: errorMessage(body)})
 			}
 		}
 		// Only the service's message, never its whole body, which may echo
@@ -174,6 +174,12 @@ type ErrUnknownOutcome struct {
 	CheckIn string
 	// Link is the page to check on, shown on the approval page.
 	Link string
+	// Detail is the service's own message, if it sent one. It may repeat the
+	// request, so Error leaves it out.
+	Detail string
+	// Reason is why it wasn't confirmed, which Error does say: only for
+	// outcomes kept out of the logs, such as Riset Vmedis'.
+	Reason string
 }
 
 func (e ErrUnknownOutcome) Error() string {
@@ -181,7 +187,11 @@ func (e ErrUnknownOutcome) Error() string {
 	if where == "" {
 		where = "the dashboard"
 	}
-	return "The pharmacy's " + e.Service + " didn't confirm the change, so it may or may not have been made. Check in " + where + " before trying again."
+	msg := "The pharmacy's " + e.Service + " didn't confirm the change, so it may or may not have been made. Check in " + where + " before trying again."
+	if e.Reason != "" {
+		msg += " Its answer: " + e.Reason
+	}
+	return msg
 }
 
 // Writer changes data in one backend. Only write tools and approved

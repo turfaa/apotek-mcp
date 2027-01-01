@@ -346,13 +346,14 @@ func TestExplorerApprovals(t *testing.T) {
 		t.Errorf("vmedis' refusal reached the log: %s", logged)
 	}
 
-	// Vmedis doesn't confirm: perlu dicek, check in Vmedis, with the link;
-	// never sent again.
-	e.fake.Fail("vmedis", "POST /api/v1/vmedis/explorer/approved-calls", http.StatusGatewayTimeout, `{"status":"unknown","error":"no answer"}`)
+	// Vmedis doesn't confirm: perlu dicek, check in Vmedis, with the link and
+	// why, which the log doesn't get; never sent again.
+	e.fake.Fail("vmedis", "POST /api/v1/vmedis/explorer/approved-calls", http.StatusGatewayTimeout, `{"status":"unknown","error":"HTTP 500: halaman tidak ditemukan `+plantedParam+`"}`)
 	before := len(approvedCalls())
 	status, got = e.internalDo("POST", "/internal/v1/approvals/"+id+"/approve", adminEmail, nil)
 	a = got["approval"].(map[string]any)
-	if status != http.StatusOK || a["status"] != "unknown" || !strings.Contains(fmt.Sprint(a["outcome"]), "Check in Vmedis") || a["outcomeLink"] != vmedisURL+"/jurnal-v2" {
+	if status != http.StatusOK || a["status"] != "unknown" || !strings.Contains(fmt.Sprint(a["outcome"]), "Check in Vmedis") ||
+		!strings.Contains(fmt.Sprint(a["outcome"]), "halaman tidak ditemukan") || a["outcomeLink"] != vmedisURL+"/jurnal-v2" {
 		t.Errorf("unknown outcome: %d %v", status, got)
 	}
 	if n := len(approvedCalls()) - before; n != 1 {
