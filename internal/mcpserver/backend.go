@@ -182,6 +182,7 @@ func (w *Writer) Send(ctx context.Context, caller Caller, method, path string, q
 }
 
 // errorMessage is the "error" or "message" of a JSON error body, cut short.
+// With both, "error" is a code and "message" explains it: both are kept.
 func errorMessage(body []byte) string {
 	var e struct {
 		Error   any    `json:"error"`
@@ -192,7 +193,11 @@ func errorMessage(body []byte) string {
 	}
 	m := e.Message
 	if s, ok := e.Error.(string); ok && s != "" {
-		m = s
+		if m == "" || m == s {
+			m = s
+		} else {
+			m += " (" + s + ")"
+		}
 	} else if obj, ok := e.Error.(map[string]any); ok {
 		if s, ok := obj["message"].(string); ok {
 			m = s

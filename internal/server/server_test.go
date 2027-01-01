@@ -988,14 +988,15 @@ var toolCases = map[string][]map[string]any{
 		{}, {"from": "2026-11-30", "until": "2026-12-02"}, {"view": "types"}, {"view": "quotas"}, {"view": "quotas", "employeeId": 1},
 		{"view": "quota_changes"}, {"view": "quota_changes", "employeeId": 1},
 	},
-	"get_work_logs":        {{"employeeId": 1}, {"view": "types"}},
-	"get_ed_sales":         {{"month": "2026-12"}, {"view": "candidates", "from": "2026-12-01", "until": "2026-12-07", "discounted": true}},
-	"get_salary":           {{"employeeId": 1, "month": "2026-12"}},
-	"get_salary_snapshots": {{"month": "2026-11"}, {"view": "detail", "id": 7}, {"view": "transfer_preview", "month": "2026-11"}},
-	"search_journals":      {{"query": "gaji", "status": "all", "from": "2026-12-01", "until": "2026-12-28"}},
-	"get_journal":          {{"id": 501}},
-	"get_sync_status":      {{}},
-	"get_vmedis_tokens":    {{}},
+	"get_work_logs":         {{"employeeId": 1}, {"view": "types"}},
+	"get_ed_sales":          {{"month": "2026-12"}, {"view": "candidates", "from": "2026-12-01", "until": "2026-12-07", "discounted": true}},
+	"get_salary":            {{"employeeId": 1, "month": "2026-12"}},
+	"get_leave_conversions": {{"month": "2026-12"}},
+	"get_salary_snapshots":  {{"month": "2026-11"}, {"view": "detail", "id": 7}, {"view": "transfer_preview", "month": "2026-11"}},
+	"search_journals":       {{"query": "gaji", "status": "all", "from": "2026-12-01", "until": "2026-12-28"}},
+	"get_journal":           {{"id": 501}},
+	"get_sync_status":       {{}},
+	"get_vmedis_tokens":     {{}},
 	// No such approval: answered with an error, checked in TestApprovals.
 	"get_approval_status":        {{"id": "none"}},
 	"get_purchase_order_options": {{}},
@@ -1013,7 +1014,7 @@ func writeTools() map[string]bool {
 	return out
 }
 
-var payrollTools = []string{"get_bank_accounts", "get_salary", "get_salary_snapshots", "search_journals", "get_journal"}
+var payrollTools = []string{"get_bank_accounts", "get_salary", "get_salary_snapshots", "get_leave_conversions", "search_journals", "get_journal"}
 
 // connectWithPayroll connects Claude Code asking for apotek.payroll, with
 // "Sertakan gaji, jurnal, dan rekening bank" ticked.

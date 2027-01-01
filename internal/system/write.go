@@ -106,17 +106,17 @@ func RefreshVmedisTokens(w *vmedis.Writer) mcpserver.Tool {
 }
 
 type DeleteInput struct {
-	Kind       string `json:"kind" jsonschema:"rejected_drug, vmedis_token, expired_vmedis_tokens, work_log, ed_sale, debt_payee, employee_bank_account, salary_snapshot, static_component, additional_component or extra_info."`
+	Kind       string `json:"kind" jsonschema:"rejected_drug, vmedis_token, expired_vmedis_tokens, work_log, ed_sale, debt_payee, employee_bank_account, salary_snapshot, static_component, additional_component, extra_info or leave_conversion."`
 	ID         int64  `json:"id,omitempty" jsonschema:"The record's id (not for expired_vmedis_tokens or employee_bank_account)."`
 	EmployeeID int64  `json:"employeeId,omitempty" jsonschema:"For employee_bank_account, static_component, additional_component and extra_info."`
-	Month      string `json:"month,omitempty" jsonschema:"YYYY-MM. For additional_component and extra_info; for ed_sale, its salary month."`
+	Month      string `json:"month,omitempty" jsonschema:"YYYY-MM. For additional_component and extra_info; for ed_sale and leave_conversion, its salary month."`
 	Date       string `json:"date,omitempty" jsonschema:"For work_log: the day it was recorded, YYYY-MM-DD."`
 	DeletedBy  int64  `json:"deletedByEmployeeId,omitempty" jsonschema:"For work_log: the employee deleting it, as the dashboard asks (get_employees lists them). Ask the user who it is."`
 }
 
 // payrollKinds hold salary or bank data: deleting them needs
 // apotek.payroll.
-var payrollKinds = []string{"debt_payee", "employee_bank_account", "salary_snapshot", "static_component", "additional_component", "extra_info"}
+var payrollKinds = []string{"debt_payee", "employee_bank_account", "salary_snapshot", "static_component", "additional_component", "extra_info", "leave_conversion"}
 
 type deletion struct {
 	label   string
@@ -332,6 +332,32 @@ func DeleteRecord(t *approval.Tools, v *vmedis.Writer, h *hris.Writer) mcpserver
 			return deletion{label: "snapshot gaji " + e.Name + " " + s.Month, backend: "hris", path: "/v1/salary/snapshots/" + id,
 				fields: []approval.Field{{Label: "Karyawan", Value: e.Name}, {Label: "Bulan", Value: s.Month}, {Label: "Total", Value: approval.Rupiah(s.Salary.Total)},
 					{Label: "Jurnal", Value: s.JournalStatus, Flag: s.JournalStatus != "none"}}}, nil
+		case "leave_conversion":
+			if err := needID(); err != nil {
+				return deletion{}, err
+			}
+			if err := needMonth(); err != nil {
+				return deletion{}, err
+			}
+			m, err := hris.LeaveConversions(ctx, h, caller, in.Month)
+			if err != nil {
+				return deletion{}, err
+			}
+			for _, c := range m.Conversions {
+				if c.ID == in.ID {
+					if c.SnapshotID != nil {
+						return deletion{}, mcpserver.UserError{Message: "That leave conversion is locked: the employee's salary for " + in.Month + " has a snapshot."}
+					}
+					e, err := hris.EmployeeByID(ctx, h, caller, c.EmployeeID)
+					if err != nil {
+						return deletion{}, err
+					}
+					return deletion{label: "penguangan cuti " + e.Name + " " + in.Month, backend: "hris", path: hris.LeaveConversionsPath + "/" + id,
+						fields: []approval.Field{{Label: "Karyawan", Value: e.Name}, {Label: "Jenis cuti", Value: m.TypeNames()[c.AttendanceTypeID]},
+							{Label: "Jumlah", Value: fmt.Sprintf("%d hari, kembali ke sisa cuti", c.Days)}, {Label: "Diuangkan oleh", Value: c.CreatedByName}}}, nil
+				}
+			}
+			return deletion{}, mcpserver.UserError{Message: "No leave conversion with that id in " + in.Month + "."}
 		case "static_component", "additional_component", "extra_info":
 			if err := needID(); err != nil {
 				return deletion{}, err
@@ -381,7 +407,7 @@ func DeleteRecord(t *approval.Tools, v *vmedis.Writer, h *hris.Writer) mcpserver
 		Name:  "delete_record",
 		Title: "Hapus data",
 		Description: "Delete a record, as the dashboard's delete buttons do: a rejected drug, a Vmedis token (or all expired ones), a work log, a recorded ED sale, " +
-			"or, with apotek.payroll, a saved payee, an employee's bank account, a salary snapshot or a salary component or note. Deleting can't be undone.",
+			"or, with apotek.payroll, a saved payee, an employee's bank account, a salary snapshot, a salary component or note, or a leave conversion (uangkan cuti), whose days return to the leave balance. Deleting can't be undone.",
 		Check: func(ctx context.Context, caller mcpserver.Caller, in DeleteInput) (approval.Check, error) {
 			if slices.Contains(payrollKinds, in.Kind) && !caller.Payroll {
 				return approval.Check{}, mcpserver.UserError{Message: "Deleting a " + strings.ReplaceAll(in.Kind, "_", " ") + " needs salary, journal and bank data (apotek.payroll) on this connection."}

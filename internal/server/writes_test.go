@@ -73,6 +73,7 @@ var writeCases = map[string][]map[string]any{
 		{"kind": "static", "employeeIds": []int{1}, "description": "Tunjangan", "amount": "20000"},
 	},
 	"add_salary_extra_info":  {{"month": "2026-12", "employeeId": 1, "title": "Sisa cuti", "description": "5 hari"}},
+	"convert_leave":          {{"month": "2026-12", "items": []map[string]any{{"employeeId": 1, "attendanceTypeId": 3, "days": 2}}}},
 	"create_salary_snapshot": {{"employeeId": 1, "month": "2026-12"}},
 	"run_sync": {
 		{"what": "sales", "from": "2026-12-01", "until": "2026-12-02"}, {"what": "sales", "stop": true},
@@ -101,7 +102,7 @@ var approvalCases = map[string][]map[string]any{
 		{"kind": "work_log", "id": 1, "date": "2026-12-01", "deletedByEmployeeId": 2}, {"kind": "ed_sale", "id": 1, "month": "2026-12"},
 		{"kind": "debt_payee", "id": 81}, {"kind": "employee_bank_account", "employeeId": 1}, {"kind": "salary_snapshot", "id": 7},
 		{"kind": "static_component", "employeeId": 1, "id": 1}, {"kind": "additional_component", "employeeId": 1, "month": "2026-12", "id": 2},
-		{"kind": "extra_info", "employeeId": 1, "month": "2026-12", "id": 1},
+		{"kind": "extra_info", "employeeId": 1, "month": "2026-12", "id": 1}, {"kind": "leave_conversion", "month": "2026-12", "id": 31},
 	},
 }
 
@@ -404,7 +405,7 @@ func TestWriteRefusals(t *testing.T) {
 	// Without payroll: no salary writes, no shiftFee, no salary deletes.
 	token, _ = e.connectWith("read_write", false)
 	listed = e.listTools(token)
-	for _, name := range []string{"add_salary_component", "add_salary_extra_info", "create_salary_snapshot", "create_employee", "set_bank_account", "create_salary_transfer_file", "post_salary_journal"} {
+	for _, name := range []string{"add_salary_component", "add_salary_extra_info", "create_salary_snapshot", "convert_leave", "create_employee", "set_bank_account", "create_salary_transfer_file", "post_salary_journal"} {
 		if slices.Contains(listed, name) {
 			t.Errorf("connection without payroll is offered %s", name)
 		}

@@ -314,6 +314,7 @@ var citedFields = map[string]struct {
 	"create_salary_transfer_file.employeeIds":     {"get_salary_snapshots", map[string]any{"view": "transfer_preview"}, "employeeID"},
 	"create_purchase_order.supplierVmedisId":      {"get_suppliers", nil, "vmedisId"},
 	"create_purchase_order.templateId":            {"get_purchase_order_options", nil, "id"},
+	"convert_leave.items.attendanceTypeId":        {"get_leave_conversions", map[string]any{"month": "2026-12"}, "attendanceTypeId"},
 	"create_work_log.units.workTypeId":            {"get_work_logs", map[string]any{"view": "types"}, "id"},
 	"post_salary_journal.debtComponentIndexes":    {"get_salary_snapshots", map[string]any{"view": "detail", "id": 7}, "componentIndex"},
 	"record_ed_sales.lines.idInSale":              {"get_ed_sales", map[string]any{"view": "candidates"}, "idInSale"},

@@ -74,7 +74,7 @@ Read tools (all GET only, against vmedis-proxy-api and apotek-hris):
 | Purchasing | `get_reorder_recommendations`, `find_purchase_orders`, `find_purchase_invoices`, `get_suppliers`, `get_invoice_calculators`, `find_rejected_drugs` |
 | Debts and bank | `get_supplier_debts` (live), `get_payment_files`, `get_bank_accounts` (payroll) |
 | Employees | `get_employees`, `get_attendance`, `get_work_logs`, `get_ed_sales` |
-| Salary | `get_salary` (payroll), `get_salary_snapshots` (payroll) |
+| Salary | `get_salary` (payroll), `get_salary_snapshots` (payroll), `get_leave_conversions` (payroll) |
 | Accounting | `search_journals`, `get_journal` (both live; payroll unless `journals_need_payroll: false`) |
 | System | `get_sync_status`, `get_vmedis_tokens` |
 
@@ -93,7 +93,7 @@ bank accounts and `shiftFee` also need `apotek.payroll`.
 |---|---|
 | Purchasing | `get_purchase_order_options` (read), `create_purchase_order`, `refresh_purchase_order_items` (live), `record_rejected_drug`, `update_rejected_drug` |
 | Employees | `create_employee` (payroll), `update_employee`, `set_attendance`, `create_attendance_type`, `set_attendance_quota`, `create_work_type`, `create_work_log`, `record_ed_sales`, `change_ed_sale_recipient` |
-| Salary (payroll) | `add_salary_component`, `add_salary_extra_info`, `create_salary_snapshot` |
+| Salary (payroll) | `add_salary_component`, `add_salary_extra_info`, `convert_leave`, `create_salary_snapshot` |
 | System | `run_sync` (live), `refresh_vmedis_tokens` (live) |
 
 The same write repeated on the same connection within 2 minutes returns the

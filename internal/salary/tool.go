@@ -143,7 +143,7 @@ func GetSalarySnapshots(h *hris.Client, dashboardURL string) mcpserver.Tool {
 	}.Tool()
 }
 
-func employeeNames(ctx context.Context, h *hris.Client, caller mcpserver.Caller) (map[int64]string, error) {
+func employeeNames(ctx context.Context, h mcpserver.Getter, caller mcpserver.Caller) (map[int64]string, error) {
 	var emps []struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`

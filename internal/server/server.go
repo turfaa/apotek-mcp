@@ -72,6 +72,7 @@ func Tools(cfg config.Config, approvals *approval.Tools) []mcpserver.Tool {
 		// Salary.
 		salary.GetSalary(h),
 		salary.GetSalarySnapshots(h, cfg.DashboardURL),
+		salary.GetLeaveConversions(h),
 		// Accounting, live from Vmedis.
 		journal.SearchJournals(v, cfg.JournalsNeedPayroll),
 		journal.GetJournal(v, cfg.JournalsNeedPayroll),
@@ -97,6 +98,7 @@ func Tools(cfg config.Config, approvals *approval.Tools) []mcpserver.Tool {
 		employee.ChangeEDSaleRecipient(hw),
 		salary.AddSalaryComponent(hw),
 		salary.AddSalaryExtraInfo(hw),
+		salary.ConvertLeave(hw),
 		salary.CreateSalarySnapshot(hw, cfg.DashboardURL),
 		system.RunSync(vw),
 		system.RefreshVmedisTokens(vw),
